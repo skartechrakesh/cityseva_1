@@ -1,0 +1,27 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function role() {
+      return request.auth.token.firebase.sign_in_provider == 'anonymous'
+        ? 'resident' : request.auth.token.get('role', '');
+    }
+    function ticket(id) {
+      return firestore.get(/databases/(default)/documents/tickets/$(id)).data;
+    }
+    function crew(id) {
+      return role() == 'field' && request.auth.token.team != ''
+        && request.auth.token.team == ticket(id).assignedTeam;
+    }
+    match /evidence/{id}/{kind}/{uid}/{file} {
+      allow create: if request.auth != null && request.auth.uid == uid
+        && request.resource.size > 0 && request.resource.size <= 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/(jpeg|png|webp)')
+        && ((kind == 'before' && role() == 'resident')
+          || (kind == 'after' && crew(id) && ticket(id).status == 'In Progress'));
+      allow get: if request.auth != null
+        && (role() in ['admin', 'authority'] || (role() == 'resident' && ticket(id).citizenId == request.auth.uid) || crew(id))
+        && (ticket(id).beforePhoto == 'evidence/'+id+'/'+kind+'/'+uid+'/'+file
+          || ticket(id).afterPhoto == 'evidence/'+id+'/'+kind+'/'+uid+'/'+file);
+    }
+  }
+}

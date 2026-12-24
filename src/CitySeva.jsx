@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   MapPin,
   ShieldCheck,
@@ -10,12 +10,8 @@ import {
   Minus,
   RotateCcw,
   CheckCircle2,
-  Clock,
-  AlertTriangle,
   Sparkles,
   Wrench,
-  Eye,
-  Layers,
   Navigation,
   ClipboardList,
   Activity,
@@ -39,8 +35,6 @@ import {
   MessageSquare,
   Flame,
   FileText,
-  Trash2,
-  Check
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -56,21 +50,6 @@ import {
   Tooltip,
   CartesianGrid
 } from 'recharts';
-
-// ============================================================================
-// BRAND COLOR TOKENS (CITYSEVA STRICT THEME)
-// ============================================================================
-const THEME = {
-  forest: '#283F24',   // Deep Forest Green
-  leaf: '#467235',     // Civic Leaf Green
-  amber: '#FFBF00',    // Marigold Amber Gold (pair with #283F24 text)
-  lemon: '#FFF78D',    // Soft Lemon Yellow (pair with #283F24 text)
-  canvas: '#F7F9F5',   // Clean light neutral canvas
-  card: '#FFFFFF',
-  border: '#DCE4D7',
-  ink: '#1A2617',
-  muted: '#52634D'
-};
 
 const STORAGE_KEY = 'cityseva_state_v1';
 
@@ -814,6 +793,7 @@ Return JSON with keys:
 
   let aiOutput = null;
   try {
+    if (!apiKey) throw new Error('Use local suggestions');
     const res = await fetch(apiUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -894,6 +874,7 @@ SLAs: Garbage 1 day, Water Leakage 1 day, Streetlights 2 days, Drainage 2 days, 
 Question: ${question}`;
 
   try {
+    if (!apiKey) throw new Error('Use local suggestions');
     const res = await fetch(apiUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -976,11 +957,10 @@ function CitySevaMap({
   );
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [showHotspots, setShowHotspots] = useState(false);
-  const [activePin, setActivePin] = useState(null);
+  const [pin, setActivePin] = useState(null);
+  const activePin = pin && complaints.find(c=>c.id===pin.id);
 
-  useEffect(() => {
-    if (initialCategory !== 'ALL') setSelectedCats([initialCategory]);
-  }, [initialCategory]);
+
 
   const filtered = useMemo(() => {
     return complaints.filter((c) => {
@@ -1270,13 +1250,13 @@ function CitySevaMap({
                   <X className="w-4 h-4" />
                 </button>
               </div>
-              <img
+              {activePin.beforePhoto?.startsWith('data:image/') && <img
                 src={activePin.beforePhoto}
                 alt={activePin.title}
                 className="w-full h-24 object-cover rounded-xl mb-2 border border-[#DCE4D7]"
-              />
+              />}
               <h4 className="font-bold text-sm text-[#283F24] leading-snug">{activePin.title}</h4>
-              <p className="text-[11px] text-[#52634D] mt-0.5">{activePin.ward} · {timeAgo(activePin.createdAt)}</p>
+              <p className="text-[11px] text-[#52634D] mt-0.5">{activePin.ward}{activePin.createdAt && ' · '+timeAgo(activePin.createdAt)}</p>
               <div className="flex items-center justify-between mt-2.5">
                 <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${statusPillClass(activePin.status)}`}>
                   {t.statuses[activePin.status] || activePin.status}
@@ -1299,13 +1279,59 @@ function CitySevaMap({
 // ============================================================================
 // MAIN APPLICATION COMPONENT
 // ============================================================================
-export default function App() {
-  const [state, setState] = useState(() => dataAdapter.loadState());
-  const [activeRole, setActiveRole] = useState('public'); // public | citizen | authority | field | admin
+function Evidence({live,src,...props}) {
+  const loadEvidence = live?.loadEvidence;
+  const [url,setUrl] = useState('');
+  useEffect(()=>{
+    if (!loadEvidence || !src) return;
+    let cancelled = false;
+    let objectUrl;
+    loadEvidence(src).then(blob=>{
+      if (!cancelled) {
+        objectUrl = URL.createObjectURL(blob);
+        setUrl(objectUrl);
+      }
+    }).catch(()=>{if (!cancelled) setUrl('error')});
+    return ()=>{cancelled=true;if (objectUrl) URL.revokeObjectURL(objectUrl)};
+  },[loadEvidence,src]);
+  if (!src) return <span className="text-xs">No photo attached</span>;
+  if (live && !url) return <span>Loading photo…</span>;
+  if (url === 'error') return <span role="alert">Photo unavailable</span>;
+  return <img {...props} src={live ? url : src}/>;
+}
+
+function liveState(config,live,readAt) {
+  const complaints = live.rows.map(row=>{
+    if (live.role !== 'public') return row;
+    const ward = config.wards.find(w=>w.name === row.ward);
+    return {...row,lat:ward?.centerY,lng:ward?.centerX,description:'Public ward summary',
+      timeline:[],department:'',priority:'Medium'};
+  });
+  const auditLogs = complaints.flatMap(c=>c.timeline.map((event,i)=>({
+    id:c.id+'-'+i, actor:event.actor, action:event.status, details:c.refNumber,
+    reason:event.note, timestamp:event.time
+  }))).sort((a,b)=>b.timestamp-a.timestamp);
+  const notifications = live.role === 'public' ? [] : complaints.map(c=>({
+    id:c.id, refNumber:c.refNumber, title:c.status, message:c.title,
+    timestamp:c.updatedAt, read:c.updatedAt <= readAt
+  }));
+  return {...config,complaints,notifications,auditLogs,profiles:[]};
+}
+
+export default function App({live}) {
+  const [localState, setState] = useState(() => {
+    if (!live) return dataAdapter.loadState();
+    const {wards, departments, routingRules} = buildInitialSeedState();
+    return {wards,departments,routingRules};
+  });
+  const [readAt,setReadAt] = useState(0);
+  const [saving,setSaving] = useState(false);
+  const state = useMemo(()=>live ? liveState(localState,live,readAt) : localState,[localState,live,readAt]);
+  const [activeRole, setActiveRole] = useState(live?.role || 'public');
   const [lang, setLang] = useState('en');
 
   // Navigation tabs
-  const [citizenTab, setCitizenTab] = useState('home'); // home | report | map | complaints | profile
+  const [citizenTab, setCitizenTab] = useState(live?.tab || 'home'); // home | report | map | complaints | profile
   const [officerTab, setOfficerTab] = useState('dashboard'); // dashboard | queue | map | assignments | analytics | settings
   const [adminTab, setAdminTab] = useState('overview'); // overview | users | departments | audit | settings
   const [mapPresetCategory, setMapPresetCategory] = useState('ALL');
@@ -1319,7 +1345,8 @@ export default function App() {
 
   // Public Tracker
   const [trackRefInput, setTrackRefInput] = useState('');
-  const [trackResult, setTrackResult] = useState(null);
+  const [trackedId, setTrackedId] = useState(null);
+  const trackResult = trackedId && (state.complaints.find(c=>c.id === trackedId) || 'NOT_FOUND');
 
   // Citizen Report Form
   const [reportForm, setReportForm] = useState({
@@ -1340,7 +1367,7 @@ export default function App() {
   const [queueStatus, setQueueStatus] = useState('All');
   const [queueWard, setQueueWard] = useState('All');
   const [queueOverdueOnly, setQueueOverdueOnly] = useState(false);
-  const [assignDraft, setAssignDraft] = useState({ department: 'Roads', team: 'Road Crew Alpha', priority: 'High', targetDate: '2026-12-28', note: '' });
+  const [assignDraft, setAssignDraft] = useState(() => ({ department: 'Roads', team: 'Road Crew Alpha', priority: 'High', targetDate: new Date(Date.now()+3*86400000).toISOString().slice(0,10), note: '' }));
   const [officerDecisionNote, setOfficerDecisionNote] = useState('');
 
   // Field Worker Proof Modal
@@ -1366,10 +1393,24 @@ export default function App() {
   const t = I18N[lang];
   const categoriesList = useMemo(() => state.routingRules.map((r) => r.category), [state.routingRules]);
 
-  // Persist to localStorage on every state mutation
   useEffect(() => {
-    dataAdapter.saveState(state);
-  }, [state]);
+    if (!live) dataAdapter.saveState(localState);
+  }, [localState,live]);
+
+  async function commit(id, reducer) {
+    if (!live) { setState(reducer); return true; }
+    if (saving) return false;
+    setSaving(true);
+    try {
+      const next = reducer(state).complaints.find(c=>c.id===id);
+      const previous = state.complaints.find(c=>c.id===id);
+      await live.saveComplaint(next,previous,live);
+      return true;
+    } catch (error) {
+      showToast(error.code ? 'Save failed ('+error.code+'). Check permissions and try again.' : error.message);
+      return false;
+    } finally { setSaving(false); }
+  }
 
   const showToast = (msg) => {
     setToast(msg);
@@ -1397,7 +1438,15 @@ export default function App() {
   const unreadCount = useMemo(() => state.notifications.filter((n) => !n.read).length, [state.notifications]);
 
   // Analytics Datasets
-  const trendData = [
+  const trendData = live ? Array.from({length:6},(_,i)=>{
+    const date = new Date();
+    date.setDate(1);
+    date.setMonth(date.getMonth()-5+i);
+    const sameMonth = time => new Date(time).toISOString().slice(0,7) === date.toISOString().slice(0,7);
+    return {month:date.toLocaleString('en',{month:'short'}),
+      reported:state.complaints.filter(c=>c.createdAt && sameMonth(c.createdAt)).length,
+      resolved:state.complaints.filter(c=>c.status==='Verified & Closed' && c.updatedAt && sameMonth(c.updatedAt)).length};
+  }) : [
     { month: 'Jan', reported: 34, resolved: 29 },
     { month: 'Feb', reported: 41, resolved: 38 },
     { month: 'Mar', reported: 39, resolved: 36 },
@@ -1453,16 +1502,16 @@ export default function App() {
     showToast('AI Triage suggestion ready!');
   };
 
-  const handleSubmitReport = (e) => {
+  const handleSubmitReport = async (e) => {
     e.preventDefault();
     if (!reportForm.description.trim()) {
       showToast('Please enter a short description.');
       return;
     }
     const nextNum = 1036 + state.complaints.length;
-    const refNumber = `CS-2026-${nextNum}`;
+    const refNumber = live ? live.reference() : `CS-2026-${nextNum}`;
     const rule = state.routingRules.find((r) => r.category === reportForm.category) || state.routingRules[0];
-    const newId = `cmp-${Date.now()}`;
+    const newId = live ? refNumber : `cmp-${Date.now()}`;
     const newItem = {
       id: newId,
       refNumber,
@@ -1478,12 +1527,12 @@ export default function App() {
       targetDate: '',
       lat: reportForm.lat,
       lng: reportForm.lng,
-      citizenId: 'u1',
-      reporterAlias: 'Verified Citizen #481',
-      citizenContact: '+91-98480-11223',
-      citizenEmail: 'varshitha.r@example.in',
+      ...(live ? {citizenId:live.uid, reporterAlias:'Citizen'} : {
+        citizenId:'u1', reporterAlias:'Verified Citizen #481',
+        citizenContact:'+91-98480-11223', citizenEmail:'varshitha.r@example.in'
+      }),
       beforePhoto:
-        reportForm.beforePhoto ||
+        live ? reportForm.beforePhoto : reportForm.beforePhoto ||
         makeCivicVisual(
           reportForm.title.slice(0, 22) || reportForm.category,
           reportForm.ward,
@@ -1500,7 +1549,7 @@ export default function App() {
       ]
     };
 
-    setState((prev) => ({
+    if (!await commit(newId, (prev) => ({
       ...prev,
       complaints: [newItem, ...prev.complaints],
       notifications: [
@@ -1516,7 +1565,7 @@ export default function App() {
         ...prev.notifications
       ],
       auditLogs: appendAudit(prev, 'COMPLAINT_CREATED', 'Citizen', `${refNumber} (${newItem.category}) in ${newItem.ward}`, 'New civic report')
-    }));
+    }))) return;
 
     setReportForm({
       category: 'Roads',
@@ -1533,8 +1582,8 @@ export default function App() {
     showToast(`Complaint ${refNumber} submitted!`);
   };
 
-  const handleOfficerAssign = (c) => {
-    setState((prev) => {
+  const handleOfficerAssign = async (c) => {
+    if (!await commit(c.id, (prev) => {
       const complaints = prev.complaints.map((item) => {
         if (item.id !== c.id) return item;
         return {
@@ -1573,14 +1622,14 @@ export default function App() {
         ],
         auditLogs: appendAudit(prev, 'OFFICER_ASSIGNED', 'Authority Officer', `${c.refNumber} -> ${assignDraft.team}`, assignDraft.note || 'Routine assignment')
       };
-    });
+    })) return;
     setAssignDraft({ ...assignDraft, note: '' });
     showToast(`${c.refNumber} assigned to ${assignDraft.team}`);
   };
 
-  const handleOfficerRejectDuplicate = (c) => {
+  const handleOfficerRejectDuplicate = async (c) => {
     const reason = officerDecisionNote.trim() || 'Confirmed duplicate of an existing open complaint in the same ward.';
-    setState((prev) => ({
+    if (!await commit(c.id, (prev) => ({
       ...prev,
       complaints: prev.complaints.map((item) =>
         item.id === c.id
@@ -1593,18 +1642,18 @@ export default function App() {
           : item
       ),
       auditLogs: appendAudit(prev, 'MARKED_DUPLICATE', 'Authority Officer', c.refNumber, reason)
-    }));
+    }))) return;
     setOfficerDecisionNote('');
     showToast(`${c.refNumber} marked as duplicate.`);
   };
 
-  const handleOfficerApproveProof = (c, approve) => {
+  const handleOfficerApproveProof = async (c, approve) => {
     const note = approve
       ? 'Officer verified Before/After resolution evidence. Sent to citizen for confirmation.'
       : officerDecisionNote.trim() || 'Evidence insufficient — returned to field team for rework.';
     const newStatus = approve ? 'Awaiting Confirmation' : 'In Progress';
 
-    setState((prev) => ({
+    if (!await commit(c.id, (prev) => ({
       ...prev,
       complaints: prev.complaints.map((item) =>
         item.id === c.id
@@ -1631,13 +1680,13 @@ export default function App() {
           ]
         : prev.notifications,
       auditLogs: appendAudit(prev, approve ? 'PROOF_APPROVED' : 'PROOF_RETURNED', 'Authority Officer', c.refNumber, note)
-    }));
+    }))) return;
     setOfficerDecisionNote('');
     showToast(approve ? `${c.refNumber} sent to Citizen for confirmation!` : `${c.refNumber} returned for rework.`);
   };
 
-  const handleFieldStartWork = (c) => {
-    setState((prev) => ({
+  const handleFieldStartWork = async (c) => {
+    if (!await commit(c.id, (prev) => ({
       ...prev,
       complaints: prev.complaints.map((item) =>
         item.id === c.id
@@ -1650,21 +1699,22 @@ export default function App() {
           : item
       ),
       auditLogs: appendAudit(prev, 'WORK_STARTED', 'Field Worker', c.refNumber, 'Crew arrived on site')
-    }));
+    }))) return;
     showToast(`${c.refNumber} marked In Progress`);
   };
 
-  const handleFieldSubmitProof = (e) => {
+  const handleFieldSubmitProof = async (e) => {
     e.preventDefault();
     const job = state.complaints.find((c) => c.id === proofJobId);
     if (!job || !proofNote.trim()) {
       showToast('Mandatory work note is required.');
       return;
     }
+    if (live && !proofPhoto) return showToast('Attach an after photo.');
     const finalPhoto =
       proofPhoto || makeCivicVisual('After: Repair Completed', job.ward, 'pothole', true);
 
-    setState((prev) => ({
+    if (!await commit(job.id, (prev) => ({
       ...prev,
       complaints: prev.complaints.map((item) =>
         item.id === job.id
@@ -1682,15 +1732,15 @@ export default function App() {
           : item
       ),
       auditLogs: appendAudit(prev, 'EVIDENCE_SUBMITTED', 'Field Worker', job.refNumber, proofNote.trim())
-    }));
+    }))) return;
     setProofJobId(null);
     setProofNote('');
     setProofPhoto('');
     showToast('Proof uploaded for Officer review!');
   };
 
-  const handleCitizenConfirm = (c) => {
-    setState((prev) => ({
+  const handleCitizenConfirm = async (c) => {
+    if (!await commit(c.id, (prev) => ({
       ...prev,
       complaints: prev.complaints.map((item) =>
         item.id === c.id
@@ -1703,15 +1753,15 @@ export default function App() {
           : item
       ),
       auditLogs: appendAudit(prev, 'CITIZEN_CONFIRMED', 'Citizen', c.refNumber, 'Resolution verified')
-    }));
+    }))) return;
     showToast(`Thank you! ${c.refNumber} is now Verified & Closed.`);
   };
 
-  const handleCitizenReopen = (e) => {
+  const handleCitizenReopen = async (e) => {
     e.preventDefault();
     const c = state.complaints.find((x) => x.id === reopenTargetId);
     if (!c || !reopenReason.trim()) return;
-    setState((prev) => ({
+    if (!await commit(c.id, (prev) => ({
       ...prev,
       complaints: prev.complaints.map((item) =>
         item.id === c.id
@@ -1724,7 +1774,7 @@ export default function App() {
           : item
       ),
       auditLogs: appendAudit(prev, 'REOPEN_REQUESTED', 'Citizen', c.refNumber, reopenReason.trim())
-    }));
+    }))) return;
     setReopenTargetId(null);
     setReopenReason('');
     showToast(`${c.refNumber} reopened and returned to Officer inbox.`);
@@ -1768,7 +1818,7 @@ export default function App() {
       <div className="max-w-7xl mx-auto px-3 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2">
         {/* Wordmark */}
         <button
-          onClick={() => setActiveRole('public')}
+          onClick={() => live ? live.home() : setActiveRole('public')}
           className="flex items-center gap-2 text-left"
         >
           <div className="w-8 h-8 rounded-xl bg-[#FFBF00] text-[#283F24] flex items-center justify-center shadow-sm">
@@ -1784,7 +1834,15 @@ export default function App() {
           </div>
         </button>
 
-        {/* RBAC Demo Role Switcher */}
+        {live ? <nav className="flex items-center gap-3 text-sm font-bold">
+          {live.email ? <span>{t.roles[live.role]} · {live.email}</span> :
+            activeRole === 'public' ?
+              <button onClick={()=>live.openResident('complaints')}>{t.myComplaints}</button> :
+              <button onClick={live.home}>← {t.roles.public}</button>}
+          <button className="rounded-lg bg-[#FFBF00] px-4 py-2 text-[#283F24]" onClick={live.email ? live.logout : live.login}>
+            {live.email ? 'Sign out' : 'Staff sign in'}
+          </button>
+        </nav> : (
         <nav className="flex flex-wrap items-center gap-1 bg-[#1A2617]/50 p-1 rounded-xl border border-[#467235]/50">
           {['public', 'citizen', 'authority', 'field', 'admin'].map((r) => (
             <button
@@ -1799,7 +1857,7 @@ export default function App() {
               {t.roles[r]}
             </button>
           ))}
-        </nav>
+        </nav>)}
 
         {/* Language Toggle & Notification Bell */}
         <div className="flex items-center gap-2">
@@ -1849,7 +1907,7 @@ export default function App() {
         <div className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
           <div className="lg:col-span-7 space-y-5">
             <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#FFF78D] text-[#283F24] text-[11px] font-bold shadow-sm">
-              <ShieldCheck className="w-3.5 h-3.5" /> {t.demoBadge}
+              <ShieldCheck className="w-3.5 h-3.5" /> {live?.label || t.demoBadge}
             </span>
             <h1 className="text-3xl sm:text-5xl font-extrabold leading-tight tracking-tight text-white">
             {t.heroTitle}
@@ -1860,6 +1918,7 @@ export default function App() {
             <div className="flex flex-wrap gap-3 pt-2">
               <button
                 onClick={() => {
+                  if (live) return live.openResident('report');
                   setActiveRole('citizen');
                   setCitizenTab('report');
                 }}
@@ -1887,7 +1946,7 @@ export default function App() {
             <div className="flex items-center justify-between mb-3">
               <span className="text-xs font-bold uppercase tracking-wider text-[#FFF78D]">Live Civic Pulse</span>
               <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#FFBF00] text-[#283F24]">
-                Demo + Live Local Data
+                {live ? 'Public ward summaries' : 'Demo + Live Local Data'}
               </span>
             </div>
             <div className="grid grid-cols-2 gap-3">
@@ -1949,14 +2008,14 @@ export default function App() {
         <div className="bg-white rounded-2xl border border-[#DCE4D7] p-6 shadow-sm">
           <h2 className="text-xl font-extrabold text-[#283F24]">{t.trackBtn}</h2>
           <p className="text-xs text-[#52634D] mt-1">
-            Enter a reference number like <code className="bg-[#FFF78D] px-1.5 py-0.5 rounded text-[#283F24] font-bold">CS-2026-1024</code> or <code className="bg-[#FFF78D] px-1.5 py-0.5 rounded text-[#283F24] font-bold">CS-2026-1028</code>. Zero personal info is exposed publicly.
+            {live ? 'Enter the reference from your complaint. Only the category, ward and status are public.' : <>Enter a reference number like <code className="bg-[#FFF78D] px-1.5 py-0.5 rounded text-[#283F24] font-bold">CS-2026-1024</code> or <code className="bg-[#FFF78D] px-1.5 py-0.5 rounded text-[#283F24] font-bold">CS-2026-1028</code>. Zero personal info is exposed publicly.</>}
           </p>
           <div className="flex gap-2 mt-4 max-w-xl">
             <input
               type="text"
               value={trackRefInput}
               onChange={(e) => setTrackRefInput(e.target.value)}
-              placeholder="CS-2026-1024"
+              placeholder={live ? 'CS-…' : 'CS-2026-1024'}
               className="flex-1 px-4 py-2.5 rounded-xl border border-[#DCE4D7] text-sm outline-none focus:ring-2 focus:ring-[#467235]"
             />
             <button
@@ -1964,7 +2023,7 @@ export default function App() {
                 const found = state.complaints.find(
                   (c) => c.refNumber.toLowerCase() === trackRefInput.trim().toLowerCase()
                 );
-                setTrackResult(found || 'NOT_FOUND');
+                setTrackedId(found?.id || 'NOT_FOUND');
               }}
               className="px-5 py-2.5 rounded-xl bg-[#467235] hover:bg-[#283F24] text-white font-bold text-sm transition"
             >
@@ -1988,10 +2047,10 @@ export default function App() {
                   {t.statuses[trackResult.status] || trackResult.status}
                 </span>
                 <button
-                  onClick={() => setSelectedComplaintId(trackResult.id)}
+                  onClick={() => live ? live.openResident('complaints') : setSelectedComplaintId(trackResult.id)}
                   className="text-xs font-bold text-[#467235] hover:underline"
                 >
-                  Timeline →
+                  {live ? 'My reports on this browser' : 'Timeline →'}
                 </button>
               </div>
             </div>
@@ -2006,8 +2065,13 @@ export default function App() {
           wards={state.wards}
           categoriesList={categoriesList}
           lang={lang}
-          initialCategory={mapPresetCategory}
-          onSelectComplaint={(c) => setSelectedComplaintId(c.id)}
+          key={mapPresetCategory} initialCategory={mapPresetCategory}
+          onSelectComplaint={(c) => {
+            if (!live) return setSelectedComplaintId(c.id);
+            setTrackRefInput(c.refNumber);
+            setTrackedId(c.id);
+            document.getElementById('tracker')?.scrollIntoView({behavior:'smooth'});
+          }}
         />
       </section>
 
@@ -2045,7 +2109,7 @@ export default function App() {
             <p className="font-extrabold text-white text-sm">CitySeva Civic Ecosystem</p>
             <p className="text-[#FFF78D] mt-0.5">{t.tagline}</p>
           </div>
-          <p className="text-white/75">{t.demoBadge} · Ready for React / Next.js · Node.js · Supabase PostgreSQL</p>
+          <p className="text-white/75">{live?.label || t.demoBadge}</p>
         </div>
       </footer>
     </div>
@@ -2057,6 +2121,7 @@ export default function App() {
   const renderCitizenPortal = () => (
     <div className="min-h-screen bg-[#F7F9F5] pb-24 sm:pb-10">
       <div className="max-w-4xl mx-auto px-4 pt-6 space-y-6">
+        {live && <p className="text-sm text-[#52634D]">No sign-in needed. Save your reference number to track progress anywhere. Use this browser to view photos or confirm repairs.</p>}
         {/* Desktop sub-nav */}
         <div className="hidden sm:flex items-center gap-2 bg-white p-1.5 rounded-2xl border border-[#DCE4D7] w-fit shadow-sm">
           {[
@@ -2064,7 +2129,7 @@ export default function App() {
             { id: 'report', label: t.report, icon: Camera },
             { id: 'map', label: t.map, icon: Compass },
             { id: 'complaints', label: t.myIssues, icon: FileText },
-            { id: 'profile', label: t.profile, icon: User }
+            { id: 'profile', label: live ? 'Privacy' : t.profile, icon: User }
           ].map((tab) => (
             <button
               key={tab.id}
@@ -2082,7 +2147,7 @@ export default function App() {
         {citizenTab === 'home' && (
           <div className="space-y-5">
             <div className="bg-gradient-to-r from-[#283F24] to-[#467235] text-white rounded-2xl p-6 shadow-md">
-              <h1 className="text-2xl font-extrabold">{t.helloCitizen}</h1>
+              <h1 className="text-2xl font-extrabold">{live ? 'Your reports on this browser' : t.helloCitizen}</h1>
               <p className="text-sm text-[#FFF78D] mt-0.5">{t.citizenSub}</p>
               <button
                 onClick={() => setCitizenTab('report')}
@@ -2110,7 +2175,7 @@ export default function App() {
               </button>
               <button onClick={() => setCitizenTab('profile')} className="bg-white p-5 rounded-2xl border border-[#DCE4D7] text-left shadow-sm hover:border-[#467235]">
                 <User className="w-6 h-6 text-[#283F24] mb-2" />
-                <p className="font-bold text-sm text-[#283F24]">{t.profile}</p>
+                <p className="font-bold text-sm text-[#283F24]">{live ? 'Privacy' : t.profile}</p>
                 <p className="text-xs text-[#52634D]">Privacy settings</p>
               </button>
             </div>
@@ -2230,7 +2295,7 @@ export default function App() {
               <label className="block text-xs font-bold text-[#283F24] mb-1">Issue Title</label>
               <input
                 type="text"
-                value={reportForm.title}
+                maxLength={160} value={reportForm.title}
                 onChange={(e) => setReportForm({ ...reportForm, title: e.target.value })}
                 placeholder="e.g., Deep pothole near Main Road bus stop"
                 className="w-full px-3 py-2.5 rounded-xl border border-[#DCE4D7] text-sm"
@@ -2242,7 +2307,7 @@ export default function App() {
               <textarea
                 rows={3}
                 required
-                value={reportForm.description}
+                maxLength={4000} value={reportForm.description}
                 onChange={(e) => setReportForm({ ...reportForm, description: e.target.value })}
                 placeholder="Describe the civic issue clearly..."
                 className="w-full px-3 py-2.5 rounded-xl border border-[#DCE4D7] text-sm"
@@ -2256,7 +2321,7 @@ export default function App() {
                   <Upload className="w-4 h-4 text-[#467235]" /> Upload Photo
                   <input
                     type="file"
-                    accept="image/*"
+                    accept={live ? 'image/jpeg,image/png,image/webp' : 'image/*'}
                     className="hidden"
                     onChange={(e) => {
                       const file = e.target.files?.[0];
@@ -2330,6 +2395,7 @@ export default function App() {
         {citizenTab === 'complaints' && (
           <div className="space-y-3">
             <h2 className="text-xl font-extrabold text-[#283F24]">{t.myComplaints} ({state.complaints.length})</h2>
+            {live && !state.complaints.length && <p>No reports on this browser yet. <button className="font-bold underline" onClick={()=>setCitizenTab('report')}>{t.reportBtn}</button></p>}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
               {state.complaints.map((c) => (
                 <button
@@ -2337,7 +2403,7 @@ export default function App() {
                   onClick={() => setSelectedComplaintId(c.id)}
                   className="bg-white rounded-2xl border border-[#DCE4D7] p-3.5 shadow-sm hover:border-[#467235] flex gap-3.5 text-left transition"
                 >
-                  <img src={c.beforePhoto} alt={c.title} className="w-20 h-20 rounded-xl object-cover shrink-0 border border-[#DCE4D7]" />
+                  <Evidence live={live} key={c.beforePhoto} src={c.beforePhoto} alt={c.title} className="w-20 h-20 rounded-xl object-cover shrink-0 border border-[#DCE4D7]" />
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[11px] font-mono font-bold text-[#467235]">{c.refNumber}</span>
@@ -2360,18 +2426,18 @@ export default function App() {
           <div className="bg-white rounded-2xl border border-[#DCE4D7] p-6 shadow-sm space-y-4">
             <div className="flex items-center gap-4">
               <div className="w-14 h-14 rounded-2xl bg-[#283F24] text-[#FFF78D] flex items-center justify-center font-extrabold text-xl">
-                VR
+                {live ? <Lock/> : 'VR'}
               </div>
               <div>
-                <h3 className="font-extrabold text-lg text-[#283F24]">Varshitha R.</h3>
-                <p className="text-xs text-[#52634D]">Verified Citizen · Ward 12 - Main Road</p>
+                <h3 className="font-extrabold text-lg text-[#283F24]">{live ? 'Guest reporting' : 'Varshitha R.'}</h3>
+                <p className="text-xs text-[#52634D]">{live ? 'No account needed' : 'Verified Citizen · Ward 12 - Main Road'}</p>
               </div>
             </div>
             <div className="p-4 rounded-xl bg-[#F7F9F5] border border-[#DCE4D7] text-xs text-[#52634D] space-y-1">
               <p className="font-bold text-[#283F24] flex items-center gap-1.5">
                 <Lock className="w-3.5 h-3.5 text-[#467235]" /> Privacy Protection Active
               </p>
-              <p>Your phone number and email are never published on the public map or tracker. Publicly you appear as <strong>Verified Citizen #481</strong>.</p>
+              <p>{live ? 'Keep your reference number to track the status anywhere. Private details, photos and resolution actions are available only in the browser used to report the issue. Clearing site data removes that access.' : 'Your phone number and email are never published on the public map or tracker.'}</p>
             </div>
           </div>
         )}
@@ -2384,7 +2450,7 @@ export default function App() {
           { id: 'report', label: t.report, icon: Camera },
           { id: 'map', label: t.map, icon: Compass },
           { id: 'complaints', label: t.myIssues, icon: FileText },
-          { id: 'profile', label: t.profile, icon: User }
+          { id: 'profile', label: live ? 'Privacy' : t.profile, icon: User }
         ].map((item) => (
           <button
             key={item.id}
@@ -2421,7 +2487,7 @@ export default function App() {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-xl font-extrabold text-[#283F24]">Analytics & Civic Insights</h2>
         <span className="text-[11px] font-bold px-3 py-1 rounded-full bg-[#FFF78D] text-[#283F24] border border-[#FFBF00]">
-          {t.demoBadge}
+          {live?.label || t.demoBadge}
         </span>
       </div>
 
@@ -2490,7 +2556,7 @@ export default function App() {
           <ShieldCheck className="w-6 h-6 text-[#FFBF00]" />
           <div>
             <p className="font-extrabold leading-tight">Authority Desk</p>
-            <p className="text-[11px] text-[#FFF78D]">Officer S. Rao</p>
+            <p className="text-[11px] text-[#FFF78D]">{live?.email || 'Officer S. Rao'}</p>
           </div>
         </div>
         <div className="flex lg:flex-col gap-1.5 overflow-x-auto">
@@ -2500,7 +2566,7 @@ export default function App() {
             { id: 'map', label: 'Map View', icon: MapPin },
             { id: 'analytics', label: 'Reports / Analytics', icon: BarChart3 },
             { id: 'settings', label: 'Settings', icon: Settings }
-          ].map((item) => (
+          ].filter(item=>!live || !['settings','users','departments'].includes(item.id)).map((item) => (
             <button
               key={item.id}
               onClick={() => setOfficerTab(item.id)}
@@ -2619,7 +2685,7 @@ export default function App() {
                                 department: c.department || 'Roads',
                                 team: c.assignedTeam || 'Road Crew Alpha',
                                 priority: c.priority || 'High',
-                                targetDate: c.targetDate || '2026-12-28',
+                                targetDate: c.targetDate || new Date(Date.now()+3*86400000).toISOString().slice(0,10),
                                 note: ''
                               });
                             }}
@@ -2700,6 +2766,7 @@ export default function App() {
               </div>
               <div className="flex flex-wrap gap-2 text-xs bg-[#F7F9F5] p-2.5 rounded-xl">
                 <span className={`font-bold px-2 py-0.5 rounded ${priorityPillClass(c.priority)}`}>{c.priority}</span>
+              {live && <button className="text-sm font-bold underline" onClick={()=>setSelectedComplaintId(c.id)}>View details</button>}
                 <span className="text-[#52634D] flex items-center gap-1"><Calendar className="w-3.5 h-3.5" /> SLA: {c.targetDate || 'ASAP'}</span>
               </div>
               <div className="flex flex-wrap gap-2">
@@ -2708,7 +2775,7 @@ export default function App() {
                     Start Field Work
                   </button>
                 )}
-                {c.status !== 'Evidence Submitted' && (
+                {(live ? c.status === 'In Progress' : c.status !== 'Evidence Submitted') && (
                   <button
                     onClick={() => {
                       setProofJobId(c.id);
@@ -2748,7 +2815,7 @@ export default function App() {
             { id: 'departments', label: 'Departments & Wards', icon: Building2 },
             { id: 'audit', label: 'Audit Logs', icon: Activity },
             { id: 'settings', label: 'System Settings', icon: Settings }
-          ].map((item) => (
+          ].filter(item=>!live || !['settings','users','departments'].includes(item.id)).map((item) => (
             <button
               key={item.id}
               onClick={() => setAdminTab(item.id)}
@@ -2765,8 +2832,8 @@ export default function App() {
       <main className="flex-1 p-4 sm:p-6 space-y-6">
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
           <div className="bg-white p-4 rounded-2xl border border-[#DCE4D7]">
-            <p className="text-xs font-semibold text-[#52634D]">Total Users</p>
-            <p className="text-2xl font-extrabold text-[#283F24] mt-1">{state.profiles.length}</p>
+            <p className="text-xs font-semibold text-[#52634D]">{live ? 'Reporting citizens' : 'Total Users'}</p>
+            <p className="text-2xl font-extrabold text-[#283F24] mt-1">{live ? new Set(state.complaints.map(c=>c.citizenId)).size : state.profiles.length}</p>
           </div>
           <div className="bg-white p-4 rounded-2xl border border-[#DCE4D7]">
             <p className="text-xs font-semibold text-[#52634D]">Active Complaints</p>
@@ -2912,7 +2979,8 @@ export default function App() {
   // ==========================================================================
   return (
     <div className="font-sans antialiased text-[#1A2617] bg-[#F7F9F5] min-h-screen">
-      <TopUtilityBar />
+      {TopUtilityBar()}
+      {saving && <div role="status" className="fixed inset-0 z-[90] grid place-items-center bg-black/40"><span className="bg-white p-5 rounded-xl">Saving complaint…</span></div>}
 
       {activeRole === 'public' && renderPublicLanding()}
       {activeRole === 'citizen' && renderCitizenPortal()}
@@ -2949,7 +3017,7 @@ export default function App() {
               {/* Privacy-Scoped Reporter Info */}
               <div className="p-3 rounded-xl bg-[#F7F9F5] border border-[#DCE4D7] text-xs flex flex-wrap justify-between gap-2">
                 <span><strong>Reporter:</strong> {selectedComplaint.reporterAlias}</span>
-                {(activeRole === 'authority' || activeRole === 'admin') ? (
+                {!live && (activeRole === 'authority' || activeRole === 'admin') ? (
                   <span className="text-[#467235] font-bold">
                     Staff Only Contact: {selectedComplaint.citizenContact} · {selectedComplaint.citizenEmail}
                   </span>
@@ -2962,12 +3030,12 @@ export default function App() {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <p className="text-[11px] font-bold uppercase text-[#52634D] mb-1">Before Photo</p>
-                  <img src={selectedComplaint.beforePhoto} alt="Before" className="w-full h-36 object-cover rounded-xl border border-[#DCE4D7]" />
+                  <Evidence live={live} key={selectedComplaint.beforePhoto} src={selectedComplaint.beforePhoto} alt="Before" className="w-full h-36 object-cover rounded-xl border border-[#DCE4D7]" />
                 </div>
                 {selectedComplaint.afterPhoto && (
                   <div>
                     <p className="text-[11px] font-bold uppercase text-[#467235] mb-1">After-Work Evidence</p>
-                    <img src={selectedComplaint.afterPhoto} alt="After" className="w-full h-36 object-cover rounded-xl border-2 border-[#467235]" />
+                    <Evidence live={live} key={selectedComplaint.afterPhoto} src={selectedComplaint.afterPhoto} alt="After" className="w-full h-36 object-cover rounded-xl border-2 border-[#467235]" />
                   </div>
                 )}
               </div>
@@ -3002,7 +3070,8 @@ export default function App() {
                     <select value={assignDraft.department} onChange={(e) => setAssignDraft({ ...assignDraft, department: e.target.value })} className="px-2 py-2 rounded-lg border border-[#DCE4D7] bg-white">
                       {state.departments.map((d) => <option key={d.id} value={d.name}>{d.name}</option>)}
                     </select>
-                    <input value={assignDraft.team} onChange={(e) => setAssignDraft({ ...assignDraft, team: e.target.value })} className="px-2 py-2 rounded-lg border border-[#DCE4D7] bg-white" placeholder="Field Team" />
+                    <input list="field-teams" value={assignDraft.team} onChange={(e) => setAssignDraft({ ...assignDraft, team: e.target.value })} className="px-2 py-2 rounded-lg border border-[#DCE4D7] bg-white" placeholder="Field Team" />
+                    <datalist id="field-teams">{state.departments.flatMap(d=>d.teams).map(team=><option key={team} value={team}/>)}</datalist>
                     <select value={assignDraft.priority} onChange={(e) => setAssignDraft({ ...assignDraft, priority: e.target.value })} className="px-2 py-2 rounded-lg border border-[#DCE4D7] bg-white">
                       {['Low', 'Medium', 'High', 'Critical'].map((p) => <option key={p} value={p}>{p}</option>)}
                     </select>
@@ -3042,7 +3111,7 @@ export default function App() {
               )}
 
               {/* Citizen Confirmation */}
-              {selectedComplaint.status === 'Awaiting Confirmation' && (
+              {(!live || activeRole === 'citizen') && selectedComplaint.status === 'Awaiting Confirmation' && (
                 <div className="p-4 rounded-xl bg-[#FFF78D] border border-[#FFBF00] flex flex-wrap items-center justify-between gap-3">
                   <p className="text-xs font-bold text-[#283F24]">Satisfied with the repair proof?</p>
                   <div className="flex gap-2">
@@ -3070,7 +3139,7 @@ export default function App() {
             </p>
             <input
               type="file"
-              accept="image/*"
+              accept={live ? 'image/jpeg,image/png,image/webp' : 'image/*'}
               onChange={(e) => {
                 const file = e.target.files?.[0];
                 if (!file) return;
@@ -3083,7 +3152,7 @@ export default function App() {
             <textarea
               rows={3}
               required
-              value={proofNote}
+              maxLength={2000} value={proofNote}
               onChange={(e) => setProofNote(e.target.value)}
               placeholder="Mandatory work note describing materials used & work completed..."
               className="w-full px-3 py-2 rounded-xl border border-[#DCE4D7] text-sm"
@@ -3158,7 +3227,7 @@ export default function App() {
               <div className="flex items-center gap-2">
                 <button
                   onClick={() =>
-                    setState((prev) => ({ ...prev, notifications: prev.notifications.map((n) => ({ ...n, read: true })) }))
+                    live ? setReadAt(Date.now()) : setState((prev) => ({ ...prev, notifications: prev.notifications.map((n) => ({ ...n, read: true })) }))
                   }
                   className="text-[11px] font-bold text-[#467235] hover:underline"
                 >

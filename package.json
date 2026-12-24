@@ -7,7 +7,12 @@
     "dev": "vite",
     "build": "vite build",
     "lint": "oxlint",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test:firebase": "VITE_DATA_MODE=emulator vitest run tests/firebase.test.js",
+    "emulators": "firebase emulators:start --project demo-cityseva --only auth,firestore,storage",
+    "dev:firebase": "VITE_DATA_MODE=emulator vite",
+    "seed:firebase": "node scripts/local-accounts.mjs",
+    "build:firebase": "VITE_DATA_MODE=firebase vite build"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.121.0",
