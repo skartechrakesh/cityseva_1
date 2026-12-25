@@ -1,6 +1,6 @@
 import {it,expect} from 'vitest';
 import {signInAnonymously,createUserWithEmailAndPassword,signOut,signInWithEmailAndPassword} from 'firebase/auth';
-import {doc,getDoc,getDocs,collection,updateDoc,setDoc} from 'firebase/firestore';
+import {doc,getDoc,getDocs,collection,updateDoc,setDoc,writeBatch,serverTimestamp} from 'firebase/firestore';
 import {getBytes,ref} from 'firebase/storage';
 import {auth,db,storage,emulator,guest} from '../src/firebase';
 import {reference,saveComplaint,subscribeToComplaints} from '../src/services/complaintsLive';
@@ -35,11 +35,44 @@ it.skipIf(!emulator)('protects complaints and photos throughout assignment, rewo
   const owner = {uid:user.uid, role:'citizen', db:guest.db, storage:guest.storage};
   const ownTicket = doc(guest.db,'tickets',id);
   const category='Roads', ward='Ward 12 - Main Road';
-  const item = {id,category,ward,title:'Test road',description:'Test only',lat:45,lng:50,
+  const item = {id,category,ward,title:'Test road',description:'Test only',lat:-33.865143,lng:151.2099,locationSource:"gps",accuracy:12.5,
     department:'Roads',beforePhoto:image,status:'Pending',
     timeline:[{status:'Pending',note:'Reported',actor:'Citizen',time:Date.now()}]};
   await saveComplaint(item,null,owner);
   const current = async(session=owner)=>({...(await getDoc(session===owner ? ownTicket : ticket)).data(),id});
+  expect(await current()).toMatchObject({lat:item.lat,lng:item.lng,locationSource:"gps",accuracy:12.5});
+  const stored = (await getDoc(ownTicket)).data();
+  for (const coords of [{lat:91},{lng:-181},{locationSource:'ward'},{accuracy:-1}]) {
+    const badId = reference();
+    const batch = writeBatch(guest.db);
+    batch.set(doc(guest.db,'tickets',badId),{...stored,...coords,beforePhoto:'',createdAt:serverTimestamp(),updatedAt:serverTimestamp()});
+    batch.set(doc(guest.db,'tracker',badId),{category,ward,status:'Pending'});
+    await expect(batch.commit()).rejects.toMatchObject({code:'permission-denied'});
+  }
+  await expect(updateDoc(ownTicket,{lat:0})).rejects.toMatchObject({code:'permission-denied'});
+  for (const location of [
+    {locationSource:'manual',lat:17.361564,lng:78.474664,accuracy:null},
+    {locationSource:'ward',lat:null,lng:null,accuracy:null},
+  ]) {
+    const newId = reference();
+    await saveComplaint({...item,id:newId,beforePhoto:'',...location},null,owner);
+    expect((await getDoc(doc(guest.db,'tickets',newId))).data()).toMatchObject(location);
+    expect((await getDoc(doc(db,'tracker',newId))).data()).toEqual({category,ward,status:'Pending'});
+  }
+  const beforeCount=(await list(owner)).length;
+  const publicCount=(await list({role:'public'})).length;
+  const addressId=reference();
+  const address='12 Test Road, near the fictional school';
+  await saveComplaint({...item,id:addressId,beforePhoto:'',ward:'Unassigned',address,
+    locationSource:'ward',lat:null,lng:null,accuracy:null},null,owner);
+  expect((await getDoc(doc(guest.db,'tickets',addressId))).data().address).toBe(address);
+  expect((await getDoc(doc(db,'tracker',addressId))).data()).toEqual({category,ward:'Unassigned',status:'Pending'});
+  const refreshed=await list(owner);
+  expect(refreshed).toHaveLength(beforeCount+1);
+  expect(refreshed.find(row=>row.refNumber===addressId)).toMatchObject({
+    address,title:item.title,description:item.description,status:'Pending',timeline:item.timeline
+  });
+  expect(await list({role:'public'})).toHaveLength(publicCount+1);
   const before = ref(guest.storage,(await current()).beforePhoto);
   const read = file=>getBytes(file).then(bytes=>bytes.byteLength);
   expect(await read(before)).toBeGreaterThan(0);

@@ -1,3 +1,14 @@
+import {preparePhoto} from './services/photo';
+import {AddressBox} from './AddressFields';
+import {addressText} from './address';
+import {IssueMap,LocationPicker,PrivateLocation,TrackingSteps} from './Locations';
+import {wardOnly,hasPin,locationFields} from './location';
+import {SidePanel,PrivacyPage} from './SidePanel';
+import StaffReports from './StaffReports';
+import {isActive,isOverdue,localDay} from './reporting';
+import Overlay from './Overlay';
+import {Header, Introduction, Process} from './Civic';
+import {usePreferences} from './preferences';
 import React, { useState, useEffect, useMemo } from 'react';
 import {
   MapPin,
@@ -6,51 +17,28 @@ import {
   Bell,
   Search,
   Filter,
-  Plus,
-  Minus,
-  RotateCcw,
   CheckCircle2,
   Sparkles,
   Wrench,
-  Navigation,
   ClipboardList,
   Activity,
   Lock,
   Upload,
   Send,
-  Home,
   Compass,
   User,
   Settings,
   Building2,
   Users,
   BarChart3,
-  Globe,
   X,
-  ArrowRight,
   ThumbsUp,
   Calendar,
   Download,
   RefreshCw,
   MessageSquare,
-  Flame,
   FileText,
 } from 'lucide-react';
-import {
-  ResponsiveContainer,
-  AreaChart,
-  Area,
-  BarChart,
-  Bar,
-  PieChart,
-  Pie,
-  Cell,
-  XAxis,
-  YAxis,
-  Tooltip,
-  CartesianGrid
-} from 'recharts';
-
 const STORAGE_KEY = 'cityseva_state_v1';
 
 // ============================================================================
@@ -228,28 +216,28 @@ const I18N = {
 // STYLIZED SVG VISUAL GENERATOR (NO BROKEN EXTERNAL IMAGE URLS)
 // ============================================================================
 const makeCivicVisual = (title, subtitle, type = 'pothole', isAfter = false) => {
-  const bg1 = isAfter ? '#283F24' : type === 'garbage' ? '#5c4b1c' : type === 'light' ? '#1f2d21' : type === 'water' ? '#1e423d' : '#3a4a37';
-  const bg2 = isAfter ? '#467235' : '#1A2617';
-  const accent = isAfter ? '#FFF78D' : '#FFBF00';
+  const bg1 = isAfter ? '#103d2b' : type === 'garbage' ? '#5c4b1c' : type === 'light' ? '#1f2d21' : type === 'water' ? '#1e423d' : '#3a4a37';
+  const bg2 = isAfter ? '#196040' : '#1A2617';
+  const accent = isAfter ? '#FFF78D' : '#dfad5d';
 
   const illustration = isAfter
     ? `<rect x="40" y="96" width="400" height="72" rx="10" fill="#2f3f2d" stroke="#7FA65E" stroke-width="2"/>
        <line x1="65" y1="132" x2="415" y2="132" stroke="#FFF78D" stroke-width="4" stroke-dasharray="24 16"/>
-       <circle cx="408" cy="58" r="24" fill="#FFBF00"/>
-       <path d="M398 58 l7 7 l14 -14" stroke="#283F24" stroke-width="4.5" fill="none" stroke-linecap="round"/>`
+       <circle cx="408" cy="58" r="24" fill="#dfad5d"/>
+       <path d="M398 58 l7 7 l14 -14" stroke="#103d2b" stroke-width="4.5" fill="none" stroke-linecap="round"/>`
     : type === 'pothole'
     ? `<ellipse cx="240" cy="136" rx="95" ry="34" fill="#182216" stroke="#7FA65E" stroke-width="4"/>
        <ellipse cx="240" cy="142" rx="64" ry="18" fill="#0e140d"/>
-       <path d="M180 120 l20 12 M270 112 l18 14" stroke="#FFBF00" stroke-width="3" stroke-linecap="round"/>`
+       <path d="M180 120 l20 12 M270 112 l18 14" stroke="#dfad5d" stroke-width="3" stroke-linecap="round"/>`
     : type === 'garbage'
-    ? `<rect x="175" y="95" width="130" height="68" rx="8" fill="#3a4a37" stroke="#FFBF00" stroke-width="2"/>
+    ? `<rect x="175" y="95" width="130" height="68" rx="8" fill="#3a4a37" stroke="#dfad5d" stroke-width="2"/>
        <circle cx="205" cy="92" r="20" fill="#d9c37a"/>
        <circle cx="245" cy="84" r="24" fill="#FFF78D"/>
        <circle cx="282" cy="94" r="18" fill="#C99700"/>`
     : type === 'light'
     ? `<rect x="234" y="52" width="12" height="118" fill="#7FA65E"/>
-       <path d="M240 58 L296 58 L296 70 L240 70 Z" fill="#DCE4D7"/>
-       <circle cx="288" cy="76" r="10" fill="#FFBF00" opacity="0.45"/>`
+       <path d="M240 58 L296 58 L296 70 L240 70 Z" fill="#dce2d4"/>
+       <circle cx="288" cy="76" r="10" fill="#dfad5d" opacity="0.45"/>`
     : `<path d="M240 62 C210 105 196 125 196 142 A44 44 0 0 0 284 142 C284 125 270 105 240 62 Z" fill="#7FA65E"/>
        <circle cx="228" cy="134" r="10" fill="#FFF78D" opacity="0.6"/>`;
 
@@ -267,12 +255,7 @@ const makeCivicVisual = (title, subtitle, type = 'pothole', isAfter = false) => 
 // ============================================================================
 // INITIAL SEED DATA (SUPBASE / POSTGRESQL TABLE STRUCTURE)
 // ============================================================================
-const buildInitialSeedState = () => {
-  const now = Date.now();
-  const day = 1000 * 60 * 60 * 24;
-  const hour = 1000 * 60 * 60;
-
-  return {
+const buildRoutingConfig = () => ({
     wards: [
       { id: 'W4', name: 'Ward 4 - Market Road', zone: 'West', centerX: 20, centerY: 62 },
       { id: 'W8', name: 'Ward 8 - Gandhi Nagar', zone: 'North-West', centerX: 28, centerY: 28 },
@@ -294,6 +277,15 @@ const buildInitialSeedState = () => {
       { category: 'Water Leakage', department: 'Water & Drainage', slaDays: 1 },
       { category: 'Others', department: 'Roads', slaDays: 4 }
     ],
+});
+
+const buildInitialSeedState = () => {
+  const now = Date.now();
+  const day = 1000 * 60 * 60 * 24;
+  const hour = 1000 * 60 * 60;
+
+  return {
+    ...buildRoutingConfig(),
     profiles: [
       { id: 'u1', name: 'Varshitha R.', role: 'Citizen', ward: 'Ward 12 - Main Road', contact: '+91-98480-11223', email: 'varshitha.r@example.in', verified: true },
       { id: 'u2', name: 'Officer S. Rao', role: 'Authority Officer', ward: 'Central Zone', contact: '+91-94400-33445', email: 's.rao@cityseva.gov.in', verified: true },
@@ -903,378 +895,33 @@ const timeAgo = (ts) => {
   return `${Math.floor(diff / 86400)}d ago`;
 };
 
-const isOverdue = (c) => {
-  if (!c.targetDate || c.status === 'Verified & Closed' || c.status === 'Rejected as Duplicate') return false;
-  return c.targetDate < new Date().toISOString().slice(0, 10);
-};
-
 const statusPillClass = (status) => {
   switch (status) {
     case 'Pending':
-      return 'bg-[#FFF78D] text-[#283F24] border-[#FFBF00]';
+      return 'bg-[var(--wash)] text-[color:var(--ink)] border-[#dfad5d]';
     case 'Reviewed':
     case 'Assigned':
-      return 'bg-[#E9F2E5] text-[#283F24] border-[#467235]/40';
+      return 'bg-[var(--wash)] text-[color:var(--ink)] border-[#70a189]/40';
     case 'In Progress':
     case 'Evidence Submitted':
-      return 'bg-[#FFBF00]/25 text-[#283F24] border-[#FFBF00]';
+      return 'bg-[#dfad5d]/25 text-[color:var(--ink)] border-[#dfad5d]';
     case 'Awaiting Confirmation':
-      return 'bg-[#FFBF00] text-[#283F24] border-[#283F24]/20';
+      return 'bg-[#196040] text-white border-[#103d2b]/20';
     case 'Verified & Closed':
-      return 'bg-[#467235] text-white border-[#283F24]';
+      return 'bg-[#196040] text-white border-[#103d2b]';
     case 'Reopened':
     case 'Rejected as Duplicate':
-      return 'bg-[#283F24] text-[#FFF78D] border-[#283F24]';
+      return 'bg-[#103d2b] text-[#ffeed0] border-[#103d2b]';
     default:
-      return 'bg-white text-[#283F24] border-[#DCE4D7]';
+      return 'bg-white text-[color:var(--ink)] border-[color:var(--line)]';
   }
 };
 
 const priorityPillClass = (priority) => {
-  if (priority === 'Critical' || priority === 'High') return 'bg-[#FFBF00] text-[#283F24]';
-  if (priority === 'Medium') return 'bg-[#FFF78D] text-[#283F24]';
-  return 'bg-[#E9F2E5] text-[#467235]';
+  if (priority === 'Critical' || priority === 'High') return 'bg-[#196040] text-white';
+  if (priority === 'Medium') return 'bg-[var(--wash)] text-[color:var(--ink)]';
+  return 'bg-[var(--wash)] text-[color:var(--accent)]';
 };
-
-// ============================================================================
-// INTERACTIVE CITY MAP COMPONENT (SVG, CLUSTERING, HOTSPOTS, PIN DROP)
-// ============================================================================
-function CitySevaMap({
-  complaints,
-  wards,
-  categoriesList,
-  lang,
-  onSelectComplaint,
-  initialCategory = 'ALL',
-  pickMode = false,
-  pickedLocation = null,
-  onPickLocation = null
-}) {
-  const t = I18N[lang];
-  const [zoom, setZoom] = useState(1);
-  const [selectedCats, setSelectedCats] = useState(
-    initialCategory === 'ALL' ? categoriesList : [initialCategory]
-  );
-  const [statusFilter, setStatusFilter] = useState('ALL');
-  const [showHotspots, setShowHotspots] = useState(false);
-  const [pin, setActivePin] = useState(null);
-  const activePin = pin && complaints.find(c=>c.id===pin.id);
-
-
-
-  const filtered = useMemo(() => {
-    return complaints.filter((c) => {
-      const catOk = selectedCats.includes(c.category);
-      const stOk =
-        statusFilter === 'ALL' ||
-        (statusFilter === 'Pending' && c.status === 'Pending') ||
-        (statusFilter === 'In Progress' && ['Reviewed', 'Assigned', 'In Progress', 'Evidence Submitted'].includes(c.status)) ||
-        (statusFilter === 'Awaiting Confirmation' && c.status === 'Awaiting Confirmation') ||
-        (statusFilter === 'Resolved' && c.status === 'Verified & Closed');
-      return catOk && stOk;
-    });
-  }, [complaints, selectedCats, statusFilter]);
-
-  // Cluster by ward when zoomed out (< 1.1)
-  const wardClusters = useMemo(() => {
-    if (zoom >= 1.1 || pickMode) return [];
-    return wards
-      .map((w) => {
-        const items = filtered.filter((c) => c.ward === w.name);
-        return { ...w, items, count: items.length };
-      })
-      .filter((w) => w.count > 0);
-  }, [filtered, wards, zoom, pickMode]);
-
-  const handleSvgClick = (e) => {
-    if (!pickMode || !onPickLocation) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const lng = Math.max(8, Math.min(92, Math.round(((e.clientX - rect.left) / rect.width) * 100)));
-    const lat = Math.max(10, Math.min(90, Math.round(((e.clientY - rect.top) / rect.height) * 100)));
-    onPickLocation({ lat, lng });
-  };
-
-  return (
-    <div className="bg-white rounded-2xl border border-[#DCE4D7] shadow-sm overflow-hidden">
-      {/* Header Toolbar */}
-      <div className="p-4 border-b border-[#DCE4D7] flex flex-wrap items-center justify-between gap-3 bg-[#F7F9F5]">
-        <div>
-          <h3 className="font-bold text-[#283F24] flex items-center gap-2 text-sm sm:text-base">
-            <MapPin className="w-4 h-4 text-[#467235]" />
-            {pickMode ? 'Tap Map to Drop Approximate Public Pin' : 'Interactive CitySeva Ward Map'}
-          </h3>
-          <p className="text-xs text-[#52634D] flex items-center gap-1 mt-0.5">
-            <Lock className="w-3 h-3 text-[#467235]" />
-            Approximate snapped locations only. Zero personal citizen contact info published.
-          </p>
-        </div>
-
-        {!pickMode && (
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setShowHotspots((v) => !v)}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 transition ${
-                showHotspots
-                  ? 'bg-[#FFBF00] text-[#283F24] border-[#283F24]/20'
-                  : 'bg-white text-[#283F24] border-[#DCE4D7] hover:bg-[#FFF78D]/40'
-              }`}
-            >
-              <Flame className="w-3.5 h-3.5" /> Hotspot Layer
-            </button>
-            {['ALL', 'Pending', 'In Progress', 'Awaiting Confirmation', 'Resolved'].map((st) => (
-              <button
-                key={st}
-                type="button"
-                onClick={() => setStatusFilter(st)}
-                className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold transition ${
-                  statusFilter === st
-                    ? 'bg-[#283F24] text-[#FFF78D]'
-                    : 'bg-white border border-[#DCE4D7] text-[#52634D] hover:bg-[#E9F2E5]'
-                }`}
-              >
-                {st === 'ALL' ? 'All' : st === 'Awaiting Confirmation' ? 'Confirm' : st}
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-4">
-        {!pickMode && (
-          <div className="p-4 border-b lg:border-b-0 lg:border-r border-[#DCE4D7] bg-white space-y-3">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-[#52634D]">Filter Categories</p>
-            <div className="grid grid-cols-2 lg:grid-cols-1 gap-1.5">
-              {categoriesList.map((cat) => (
-                <label
-                  key={cat}
-                  className="flex items-center gap-2 text-xs font-semibold text-[#1A2617] cursor-pointer hover:bg-[#F7F9F5] p-1.5 rounded-lg"
-                >
-                  <input
-                    type="checkbox"
-                    checked={selectedCats.includes(cat)}
-                    onChange={() =>
-                      setSelectedCats((prev) =>
-                        prev.includes(cat) ? prev.filter((x) => x !== cat) : [...prev, cat]
-                      )
-                    }
-                    className="rounded accent-[#467235] w-3.5 h-3.5"
-                  />
-                  <span>{t.categories[cat] || cat}</span>
-                </label>
-              ))}
-            </div>
-            <div className="pt-2 border-t border-[#DCE4D7] text-xs text-[#52634D] space-y-1">
-              <p>Showing <strong className="text-[#283F24]">{filtered.length}</strong> issues</p>
-              <p className="text-[11px]">
-                {zoom < 1.1 ? 'Clustered by Ward — zoom in (+) to inspect individual pins.' : 'Individual Pin View active.'}
-              </p>
-            </div>
-          </div>
-        )}
-
-        <div className={`${pickMode ? 'lg:col-span-4' : 'lg:col-span-3'} relative h-[360px] sm:h-[430px] bg-[#E9F2E5] overflow-hidden select-none`}>
-          <div
-            onClick={handleSvgClick}
-            className={`w-full h-full relative transition-transform duration-200 origin-center ${pickMode ? 'cursor-crosshair' : ''}`}
-            style={{ transform: `scale(${zoom})` }}
-          >
-            {/* Stylized Civic Ward Map SVG */}
-            <svg viewBox="0 0 800 460" className="w-full h-full object-cover">
-              <rect width="800" height="460" fill="#ECF2E8" />
-              {/* Parks / Greenbelts */}
-              <rect x="45" y="42" width="170" height="118" rx="20" fill="#D5E6CE" />
-              <rect x="520" y="295" width="215" height="125" rx="24" fill="#D5E6CE" />
-              {/* River / Tank Bund Contour */}
-              <path d="M 0 365 Q 240 315 440 375 T 800 330 L 800 415 Q 580 455 390 420 T 0 425 Z" fill="#C7DFD9" />
-              {/* Ward Boundaries */}
-              <path d="M 285 0 L 285 460 M 530 0 L 530 460 M 0 215 L 800 215" stroke="#467235" strokeWidth="1.5" strokeDasharray="6 6" opacity="0.3" />
-              {/* Arterial Roads */}
-              <line x1="0" y1="225" x2="800" y2="225" stroke="#FFFFFF" strokeWidth="16" />
-              <line x1="0" y1="225" x2="800" y2="225" stroke="#C7D4C0" strokeWidth="1.5" strokeDasharray="12 10" />
-              <line x1="400" y1="0" x2="400" y2="460" stroke="#FFFFFF" strokeWidth="16" />
-              <line x1="400" y1="0" x2="400" y2="460" stroke="#C7D4C0" strokeWidth="1.5" strokeDasharray="12 10" />
-              <line x1="180" y1="0" x2="210" y2="460" stroke="#FFFFFF" strokeWidth="9" />
-              <line x1="600" y1="0" x2="575" y2="460" stroke="#FFFFFF" strokeWidth="9" />
-              {/* Ward Labels */}
-              {wards.map((w) => (
-                <text
-                  key={w.id}
-                  x={w.centerX * 8}
-                  y={w.centerY * 4.6 - 24}
-                  textAnchor="middle"
-                  fontSize="12"
-                  fontWeight="700"
-                  fill="#283F24"
-                  opacity="0.55"
-                >
-                  {w.name.split(' - ')[0]} · {w.name.split(' - ')[1] || ''}
-                </text>
-              ))}
-            </svg>
-
-            {/* Hotspot Density Overlay */}
-            {showHotspots &&
-              wards.map((w) => {
-                const openCount = filtered.filter((c) => c.ward === w.name && c.status !== 'Verified & Closed').length;
-                if (openCount === 0) return null;
-                const size = 60 + openCount * 28;
-                return (
-                  <div
-                    key={`hs-${w.id}`}
-                    style={{
-                      left: `${w.centerX}%`,
-                      top: `${w.centerY}%`,
-                      width: size,
-                      height: size
-                    }}
-                    className="absolute -translate-x-1/2 -translate-y-1/2 rounded-full pointer-events-none"
-                    title={`${w.name}: ${openCount} open issues`}
-                  >
-                    <div
-                      className="w-full h-full rounded-full"
-                      style={{
-                        background:
-                          openCount >= 2
-                            ? 'radial-gradient(circle, rgba(255,191,0,0.65) 0%, rgba(255,191,0,0.2) 55%, rgba(255,247,141,0) 75%)'
-                            : 'radial-gradient(circle, rgba(70,114,53,0.45) 0%, rgba(70,114,53,0) 72%)'
-                      }}
-                    />
-                  </div>
-                );
-              })}
-
-            {/* Clustered Ward Bubbles (zoom < 1.1) */}
-            {!pickMode &&
-              zoom < 1.1 &&
-              wardClusters.map((cluster) => (
-                <button
-                  key={`cl-${cluster.id}`}
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    if (cluster.count === 1) {
-                      setActivePin(cluster.items[0]);
-                    } else {
-                      setZoom(1.25);
-                    }
-                  }}
-                  style={{ left: `${cluster.centerX}%`, top: `${cluster.centerY}%` }}
-                  className="absolute -translate-x-1/2 -translate-y-1/2 w-12 h-12 rounded-full bg-[#283F24] text-[#FFF78D] border-4 border-[#FFBF00] shadow-lg flex flex-col items-center justify-center hover:scale-110 transition z-10"
-                >
-                  <span className="text-sm font-extrabold leading-none">{cluster.count}</span>
-                  <span className="text-[9px] font-bold opacity-80">{cluster.id}</span>
-                </button>
-              ))}
-
-            {/* Individual Pins (zoom >= 1.1) */}
-            {!pickMode &&
-              zoom >= 1.1 &&
-              filtered.map((c) => {
-                const isResolved = c.status === 'Verified & Closed';
-                const isUrgent = c.priority === 'Critical' || c.priority === 'High';
-                return (
-                  <button
-                    key={c.id}
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setActivePin(c);
-                    }}
-                    style={{ left: `${c.lng}%`, top: `${c.lat}%` }}
-                    className={`absolute -translate-x-1/2 -translate-y-full transition hover:scale-125 ${
-                      activePin?.id === c.id ? 'scale-125 z-20' : 'z-10'
-                    }`}
-                  >
-                    <div
-                      className={`w-7 h-7 rounded-full border-2 border-white shadow-md flex items-center justify-center ${
-                        isResolved ? 'bg-[#467235] text-white' : isUrgent ? 'bg-[#FFBF00] text-[#283F24]' : 'bg-[#283F24] text-[#FFF78D]'
-                      }`}
-                    >
-                      <MapPin className="w-3.5 h-3.5" />
-                    </div>
-                  </button>
-                );
-              })}
-
-            {/* Dropped Pin in Report Mode */}
-            {pickMode && pickedLocation && (
-              <div
-                style={{ left: `${pickedLocation.lng}%`, top: `${pickedLocation.lat}%` }}
-                className="absolute -translate-x-1/2 -translate-y-full pointer-events-none z-20"
-              >
-                <div className="w-9 h-9 rounded-full bg-[#FFBF00] text-[#283F24] border-2 border-[#283F24] shadow-xl flex items-center justify-center animate-bounce">
-                  <MapPin className="w-5 h-5" />
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Zoom Controls */}
-          <div className="absolute bottom-4 right-4 flex flex-col gap-1.5 z-20">
-            <button
-              type="button"
-              onClick={() => setZoom((z) => Math.min(1.8, +(z + 0.25).toFixed(2)))}
-              className="w-8 h-8 rounded-lg bg-white border border-[#DCE4D7] text-[#283F24] shadow flex items-center justify-center hover:bg-[#FFF78D]"
-              title="Zoom In"
-            >
-              <Plus className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setZoom((z) => Math.max(1, +(z - 0.25).toFixed(2)))}
-              className="w-8 h-8 rounded-lg bg-white border border-[#DCE4D7] text-[#283F24] shadow flex items-center justify-center hover:bg-[#FFF78D]"
-              title="Zoom Out"
-            >
-              <Minus className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setZoom(1);
-                setActivePin(null);
-              }}
-              className="w-8 h-8 rounded-lg bg-white border border-[#DCE4D7] text-[#283F24] shadow flex items-center justify-center hover:bg-[#FFF78D]"
-              title="Reset Map"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-            </button>
-          </div>
-
-          {/* Selected Pin Safe Summary Card */}
-          {!pickMode && activePin && (
-            <div className="absolute top-4 right-4 w-72 bg-white rounded-2xl border border-[#DCE4D7] shadow-xl p-3.5 z-30">
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-[11px] font-mono font-bold text-[#467235]">{activePin.refNumber}</span>
-                <button onClick={() => setActivePin(null)} className="text-[#52634D] hover:text-[#283F24]">
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-              {activePin.beforePhoto?.startsWith('data:image/') && <img
-                src={activePin.beforePhoto}
-                alt={activePin.title}
-                className="w-full h-24 object-cover rounded-xl mb-2 border border-[#DCE4D7]"
-              />}
-              <h4 className="font-bold text-sm text-[#283F24] leading-snug">{activePin.title}</h4>
-              <p className="text-[11px] text-[#52634D] mt-0.5">{activePin.ward}{activePin.createdAt && ' · '+timeAgo(activePin.createdAt)}</p>
-              <div className="flex items-center justify-between mt-2.5">
-                <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${statusPillClass(activePin.status)}`}>
-                  {t.statuses[activePin.status] || activePin.status}
-                </span>
-                <button
-                  onClick={() => onSelectComplaint(activePin)}
-                  className="text-xs font-bold text-[#467235] hover:underline flex items-center gap-0.5"
-                >
-                  View Details <ArrowRight className="w-3 h-3" />
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
-    </div>
-  );
-}
 
 // ============================================================================
 // MAIN APPLICATION COMPONENT
@@ -1303,8 +950,7 @@ function Evidence({live,src,...props}) {
 function liveState(config,live,readAt) {
   const complaints = live.rows.map(row=>{
     if (live.role !== 'public') return row;
-    const ward = config.wards.find(w=>w.name === row.ward);
-    return {...row,lat:ward?.centerY,lng:ward?.centerX,description:'Public ward summary',
+    return {...row,description:'Public ward summary',
       timeline:[],department:'',priority:'Medium'};
   });
   const auditLogs = complaints.flatMap(c=>c.timeline.map((event,i)=>({
@@ -1321,14 +967,13 @@ function liveState(config,live,readAt) {
 export default function App({live}) {
   const [localState, setState] = useState(() => {
     if (!live) return dataAdapter.loadState();
-    const {wards, departments, routingRules} = buildInitialSeedState();
-    return {wards,departments,routingRules};
+    return buildRoutingConfig();
   });
   const [readAt,setReadAt] = useState(0);
   const [saving,setSaving] = useState(false);
   const state = useMemo(()=>live ? liveState(localState,live,readAt) : localState,[localState,live,readAt]);
   const [activeRole, setActiveRole] = useState(live?.role || 'public');
-  const [lang, setLang] = useState('en');
+  const {lang,tr} = usePreferences();
 
   // Navigation tabs
   const [citizenTab, setCitizenTab] = useState(live?.tab || 'home'); // home | report | map | complaints | profile
@@ -1337,26 +982,28 @@ export default function App({live}) {
   const [mapPresetCategory, setMapPresetCategory] = useState('ALL');
 
   // Modals & Drawers
-  const [selectedComplaintId, setSelectedComplaintId] = useState(null);
+  const [selectedComplaintId, setSelectedComplaintId] = useState(live?.referenceId || null);
   const [showNotifDrawer, setShowNotifDrawer] = useState(false);
   const [showAssistant, setShowAssistant] = useState(false);
-  const [showGpsDialog, setShowGpsDialog] = useState(false);
+  const [mapWard,setMapWard] = useState('');
+  const [mapVersion,setMapVersion] = useState(0);
+  const [mapDraft,setMapDraft] = useState({...wardOnly,locationSource:''});
   const [toast, setToast] = useState(null);
 
   // Public Tracker
   const [trackRefInput, setTrackRefInput] = useState('');
-  const [trackedId, setTrackedId] = useState(null);
-  const trackResult = trackedId && (state.complaints.find(c=>c.id === trackedId) || 'NOT_FOUND');
+  const loadingReports = live?.loaded === false;
+  const [trackedRef, setTrackedRef] = useState(null);
+  const trackResult = trackedRef && (state.complaints.find(c=>c.refNumber.toUpperCase() === trackedRef) || 'NOT_FOUND');
 
   // Citizen Report Form
   const [reportForm, setReportForm] = useState({
     category: 'Roads',
     title: '',
     description: '',
-    ward: state.wards[2]?.name || 'Ward 12 - Main Road',
+    ward: 'Unassigned',
     beforePhoto: '',
-    lat: 48,
-    lng: 50
+    location: live?.draft || {...wardOnly,locationSource:''}
   });
   const [aiLoading, setAiLoading] = useState(false);
   const [aiPreview, setAiPreview] = useState(null);
@@ -1367,13 +1014,36 @@ export default function App({live}) {
   const [queueStatus, setQueueStatus] = useState('All');
   const [queueWard, setQueueWard] = useState('All');
   const [queueOverdueOnly, setQueueOverdueOnly] = useState(false);
-  const [assignDraft, setAssignDraft] = useState(() => ({ department: 'Roads', team: 'Road Crew Alpha', priority: 'High', targetDate: new Date(Date.now()+3*86400000).toISOString().slice(0,10), note: '' }));
+  const [assignDraft, setAssignDraft] = useState(() => ({ department: 'Roads', team: 'Road Crew Alpha', priority: 'High', targetDate: localDay(Date.now()+3*86400000), note: '' }));
   const [officerDecisionNote, setOfficerDecisionNote] = useState('');
 
   // Field Worker Proof Modal
   const [proofJobId, setProofJobId] = useState(null);
   const [proofNote, setProofNote] = useState('');
   const [proofPhoto, setProofPhoto] = useState('');
+  const [preparing,setPreparing] = useState(false);
+  const photoRequest = React.useRef(0);
+  async function selectPhoto(event, apply) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    event.target.value = '';
+    const request = ++photoRequest.current;
+    setPreparing(true);
+    apply('');
+    try {
+      const photo = await preparePhoto(file, Boolean(live));
+      if (request === photoRequest.current) apply(photo);
+    } catch (err) {
+      if (request === photoRequest.current) showToast(err.message);
+    } finally {
+      if (request === photoRequest.current) setPreparing(false);
+    }
+  }
+  function closeProof() {
+    photoRequest.current++;
+    setPreparing(false);
+    setProofJobId(null);
+  }
 
   // Citizen Reopen Modal
   const [reopenTargetId, setReopenTargetId] = useState(null);
@@ -1422,6 +1092,11 @@ export default function App({live}) {
     [state.complaints, selectedComplaintId]
   );
 
+  const [today,setToday] = useState(()=>localDay());
+  useEffect(()=>{
+    const timer = setInterval(()=>setToday(localDay()),60000);
+    return ()=>clearInterval(timer);
+  },[]);
   // Derived KPI stats
   const stats = useMemo(() => {
     const list = state.complaints;
@@ -1431,49 +1106,12 @@ export default function App({live}) {
       inProgress: list.filter((c) => ['Reviewed', 'Assigned', 'In Progress', 'Evidence Submitted'].includes(c.status)).length,
       awaiting: list.filter((c) => c.status === 'Awaiting Confirmation').length,
       resolved: list.filter((c) => c.status === 'Verified & Closed').length,
-      overdue: list.filter(isOverdue).length
+      active: list.filter(isActive).length,
+      overdue: list.filter(c=>isOverdue(c,today)).length
     };
-  }, [state.complaints]);
+  }, [state.complaints,today]);
 
   const unreadCount = useMemo(() => state.notifications.filter((n) => !n.read).length, [state.notifications]);
-
-  // Analytics Datasets
-  const trendData = live ? Array.from({length:6},(_,i)=>{
-    const date = new Date();
-    date.setDate(1);
-    date.setMonth(date.getMonth()-5+i);
-    const sameMonth = time => new Date(time).toISOString().slice(0,7) === date.toISOString().slice(0,7);
-    return {month:date.toLocaleString('en',{month:'short'}),
-      reported:state.complaints.filter(c=>c.createdAt && sameMonth(c.createdAt)).length,
-      resolved:state.complaints.filter(c=>c.status==='Verified & Closed' && c.updatedAt && sameMonth(c.updatedAt)).length};
-  }) : [
-    { month: 'Jan', reported: 34, resolved: 29 },
-    { month: 'Feb', reported: 41, resolved: 38 },
-    { month: 'Mar', reported: 39, resolved: 36 },
-    { month: 'Apr', reported: 52, resolved: 45 },
-    { month: 'May', reported: 48, resolved: 44 },
-    { month: 'Jun', reported: 56 + stats.total - 12, resolved: 50 + stats.resolved - 2 }
-  ];
-
-  const categoryChartData = useMemo(() => {
-    const palette = ['#283F24', '#467235', '#FFBF00', '#7FA65E', '#C99700', '#52634D'];
-    return categoriesList
-      .map((cat, idx) => ({
-        name: cat,
-        value: state.complaints.filter((c) => c.category === cat).length,
-        color: palette[idx % palette.length]
-      }))
-      .filter((x) => x.value > 0);
-  }, [state.complaints, categoriesList]);
-
-  const wardHotspotData = useMemo(() => {
-    return state.wards.map((w) => ({
-      name: w.id,
-      fullName: w.name,
-      open: state.complaints.filter((c) => c.ward === w.name && c.status !== 'Verified & Closed').length,
-      closed: state.complaints.filter((c) => c.ward === w.name && c.status === 'Verified & Closed').length
-    }));
-  }, [state.wards, state.complaints]);
 
   // Mutation helper that logs audit entry
   const appendAudit = (prev, action, actor, details, reason = '') => [
@@ -1508,6 +1146,13 @@ export default function App({live}) {
       showToast('Please enter a short description.');
       return;
     }
+    if (preparing || reportForm.location.locating || (live && !live.ready)) return;
+    const address=addressText(reportForm.location).trim();
+    if (!address) {
+      document.getElementById('issue-address')?.focus();
+      showToast(tr('Enter the issue address or a nearby place.'));
+      return;
+    }
     const nextNum = 1036 + state.complaints.length;
     const refNumber = live ? live.reference() : `CS-2026-${nextNum}`;
     const rule = state.routingRules.find((r) => r.category === reportForm.category) || state.routingRules[0];
@@ -1515,8 +1160,9 @@ export default function App({live}) {
     const newItem = {
       id: newId,
       refNumber,
-      title: reportForm.title.trim() || `${reportForm.category} Issue in ${reportForm.ward.split(' - ')[0]}`,
+      title: reportForm.title.trim() || `${reportForm.category} Issue`,
       description: reportForm.description.trim(),
+      address,
       category: reportForm.category,
       ward: reportForm.ward,
       status: 'Pending',
@@ -1525,8 +1171,7 @@ export default function App({live}) {
       department: aiPreview?.department || rule.department,
       assignedTeam: '',
       targetDate: '',
-      lat: reportForm.lat,
-      lng: reportForm.lng,
+      ...locationFields(hasPin(reportForm.location)?reportForm.location:wardOnly),
       ...(live ? {citizenId:live.uid, reporterAlias:'Citizen'} : {
         citizenId:'u1', reporterAlias:'Verified Citizen #481',
         citizenContact:'+91-98480-11223', citizenEmail:'varshitha.r@example.in'
@@ -1545,7 +1190,7 @@ export default function App({live}) {
       createdAt: Date.now(),
       updatedAt: Date.now(),
       timeline: [
-        { status: 'Pending', note: 'Submitted by citizen with approximate public pin.', actor: 'Citizen', time: Date.now() }
+        { status: 'Pending', note: hasPin(reportForm.location) ? 'Submitted with private issue pin.' : 'Submitted with private address.', actor: 'Citizen', time: Date.now() }
       ]
     };
 
@@ -1571,12 +1216,12 @@ export default function App({live}) {
       category: 'Roads',
       title: '',
       description: '',
-      ward: state.wards[2]?.name || 'Ward 12 - Main Road',
+      ward: 'Unassigned',
       beforePhoto: '',
-      lat: 48,
-      lng: 50
+      location: {...wardOnly,locationSource:''}
     });
     setAiPreview(null);
+    window.scrollTo(0,0);
     setSelectedComplaintId(newId);
     setCitizenTab('complaints');
     showToast(`Complaint ${refNumber} submitted!`);
@@ -1705,6 +1350,7 @@ export default function App({live}) {
 
   const handleFieldSubmitProof = async (e) => {
     e.preventDefault();
+    if (preparing) return;
     const job = state.complaints.find((c) => c.id === proofJobId);
     if (!job || !proofNote.trim()) {
       showToast('Mandatory work note is required.');
@@ -1811,393 +1457,178 @@ export default function App({live}) {
   };
 
   // ==========================================================================
-  // PERSISTENT TOP UTILITY BAR
-  // ==========================================================================
-  const TopUtilityBar = () => (
-    <header className="sticky top-0 z-40 bg-[#283F24] text-white border-b border-[#467235]/60 shadow-sm">
-      <div className="max-w-7xl mx-auto px-3 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2">
-        {/* Wordmark */}
-        <button
-          onClick={() => live ? live.home() : setActiveRole('public')}
-          className="flex items-center gap-2 text-left"
-        >
-          <div className="w-8 h-8 rounded-xl bg-[#FFBF00] text-[#283F24] flex items-center justify-center shadow-sm">
-            <MapPin className="w-4 h-4 stroke-[2.5]" />
-          </div>
-          <div className="leading-tight">
-            <span className="font-extrabold text-base tracking-tight text-white">
-              City<span className="text-[#FFBF00]">Seva</span>
-            </span>
-            <p className="hidden sm:block text-[10px] text-[#FFF78D]/90 font-medium">
-              Report · Track · Resolve
-            </p>
-          </div>
-        </button>
-
-        {live ? <nav className="flex items-center gap-3 text-sm font-bold">
-          {live.email ? <span>{t.roles[live.role]} · {live.email}</span> :
-            activeRole === 'public' ?
-              <button onClick={()=>live.openResident('complaints')}>{t.myComplaints}</button> :
-              <button onClick={live.home}>← {t.roles.public}</button>}
-          <button className="rounded-lg bg-[#FFBF00] px-4 py-2 text-[#283F24]" onClick={live.email ? live.logout : live.login}>
-            {live.email ? 'Sign out' : 'Staff sign in'}
-          </button>
-        </nav> : (
-        <nav className="flex flex-wrap items-center gap-1 bg-[#1A2617]/50 p-1 rounded-xl border border-[#467235]/50">
-          {['public', 'citizen', 'authority', 'field', 'admin'].map((r) => (
-            <button
-              key={r}
-              onClick={() => setActiveRole(r)}
-              className={`px-2.5 py-1 rounded-lg text-[11px] sm:text-xs font-bold transition ${
-                activeRole === r
-                  ? 'bg-[#FFBF00] text-[#283F24] shadow-sm'
-                  : 'text-white/85 hover:bg-white/10'
-              }`}
-            >
-              {t.roles[r]}
-            </button>
-          ))}
-        </nav>)}
-
-        {/* Language Toggle & Notification Bell */}
-        <div className="flex items-center gap-2">
-          <div className="flex items-center bg-[#1A2617]/50 rounded-lg p-0.5 border border-[#467235]/50">
-            <Globe className="w-3.5 h-3.5 text-[#FFF78D] ml-1.5 mr-0.5" />
-            {[
-              { id: 'en', label: 'EN' },
-              { id: 'te', label: 'తె' },
-              { id: 'hi', label: 'हि' }
-            ].map((l) => (
-              <button
-                key={l.id}
-                onClick={() => setLang(l.id)}
-                className={`px-2 py-0.5 rounded text-[11px] font-bold transition ${
-                  lang === l.id ? 'bg-[#FFF78D] text-[#283F24]' : 'text-white/75 hover:text-white'
-                }`}
-              >
-                {l.label}
-              </button>
-            ))}
-          </div>
-
-          <button
-            onClick={() => setShowNotifDrawer(true)}
-            className="relative p-2 rounded-xl bg-[#467235] hover:bg-[#467235]/80 text-white transition"
-            title={t.notifications}
-          >
-            <Bell className="w-4 h-4" />
-            {unreadCount > 0 && (
-              <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-[#FFBF00] text-[#283F24] text-[10px] font-extrabold flex items-center justify-center">
-                {unreadCount}
-              </span>
-            )}
-          </button>
-        </div>
-      </div>
-    </header>
-  );
-
-  // ==========================================================================
-  // 1. PUBLIC LANDING PAGE
-  // ==========================================================================
+  const visitor = ['citizen','public'].includes(activeRole);
+  function navigateVisitor(tab) {
+    setShowAssistant(false);
+    if (reportForm.location.locating) setReportForm(p=>({...p,location:{...p.location,locating:false}}));
+    if (tab!=='map') setMapDraft({...wardOnly,locationSource:''});
+    setMapVersion(n=>n+1);
+    setMapPresetCategory('ALL');
+    setMapWard('');
+    if (!live) {
+      setActiveRole(['report','complaints'].includes(tab) ? 'citizen' : 'public');
+    } else if (tab==='home' || tab==='map') {
+      if (activeRole==='citizen') return live.home(tab);
+    } else if (tab!=='profile' && activeRole==='public') {
+      return live.openResident(tab);
+    }
+    setCitizenTab(tab);
+    window.scrollTo(0,0);
+  }
   const renderPublicLanding = () => (
-    <div className="min-h-screen bg-[#F7F9F5] text-[#1A2617]">
-      {/* Hero */}
-      <section className="bg-gradient-to-br from-[#283F24] via-[#34542C] to-[#467235] text-white py-14 sm:py-20 px-4 sm:px-6">
-        <div className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
-          <div className="lg:col-span-7 space-y-5">
-            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#FFF78D] text-[#283F24] text-[11px] font-bold shadow-sm">
-              <ShieldCheck className="w-3.5 h-3.5" /> {live?.label || t.demoBadge}
-            </span>
-            <h1 className="text-3xl sm:text-5xl font-extrabold leading-tight tracking-tight text-white">
-            {t.heroTitle}
-            </h1>
-            <p className="text-base sm:text-lg text-[#E9F2E5] max-w-2xl leading-relaxed">
-              {t.heroSub}
-            </p>
-            <div className="flex flex-wrap gap-3 pt-2">
-              <button
-                onClick={() => {
-                  if (live) return live.openResident('report');
-                  setActiveRole('citizen');
-                  setCitizenTab('report');
-                }}
-                className="px-6 py-3 rounded-2xl bg-[#FFBF00] hover:bg-[#FFF78D] text-[#283F24] font-extrabold text-sm shadow-lg flex items-center gap-2 transition"
-              >
-                {t.reportBtn} <ArrowRight className="w-4 h-4" />
-              </button>
-              <a
-                href="#tracker"
-                className="px-5 py-3 rounded-2xl bg-white/10 hover:bg-white/20 border border-white/25 text-white font-bold text-sm transition"
-              >
-                {t.trackBtn}
-              </a>
-              <a
-                href="#public-map"
-                className="px-5 py-3 rounded-2xl bg-white/10 hover:bg-white/20 border border-white/25 text-white font-bold text-sm transition"
-              >
-                {t.exploreBtn}
-              </a>
-            </div>
-          </div>
-
-          {/* Live Stats Strip */}
-          <div className="lg:col-span-5 bg-white/10 backdrop-blur border border-white/20 rounded-2xl p-5 shadow-xl">
-            <div className="flex items-center justify-between mb-3">
-              <span className="text-xs font-bold uppercase tracking-wider text-[#FFF78D]">Live Civic Pulse</span>
-              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#FFBF00] text-[#283F24]">
-                {live ? 'Public ward summaries' : 'Demo + Live Local Data'}
-              </span>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              {[
-                { label: t.totalIssues, value: stats.total, color: 'text-[#283F24]' },
-                { label: t.resolved, value: stats.resolved, color: 'text-[#467235]' },
-                { label: t.inProgress, value: stats.inProgress, color: 'text-[#B38600]' },
-                { label: t.pending, value: stats.pending, color: 'text-[#283F24]' }
-              ].map((s, i) => (
-                <div key={i} className="bg-white rounded-xl p-4 text-[#1A2617]">
-                  <p className="text-xs font-semibold text-[#52634D]">{s.label}</p>
-                  <p className={`text-3xl font-extrabold mt-1 ${s.color}`}>{s.value}</p>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* 5-Step Process Strip */}
-      <section className="max-w-7xl mx-auto px-4 sm:px-6 -mt-7 relative z-10">
-        <div className="bg-white rounded-2xl border border-[#DCE4D7] shadow-md p-5 grid grid-cols-2 sm:grid-cols-5 gap-4 text-center">
-          {t.processSteps.map((step, idx) => (
-            <div key={idx} className="flex flex-col items-center">
-              <div className="w-10 h-10 rounded-xl bg-[#E9F2E5] text-[#283F24] font-extrabold flex items-center justify-center mb-1.5 border border-[#467235]/20">
-                {idx + 1}
-              </div>
-              <p className="font-bold text-sm text-[#283F24]">{step}</p>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      {/* Categories Showcase */}
-      <section className="max-w-7xl mx-auto px-4 sm:px-6 pt-12 pb-8">
-        <h2 className="text-xl font-extrabold text-[#283F24] mb-4">Explore Issue Categories</h2>
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-          {categoriesList.map((cat) => {
-            const count = state.complaints.filter((c) => c.category === cat).length;
-            return (
-              <button
-                key={cat}
-                onClick={() => {
-                  setMapPresetCategory(cat);
-                  document.getElementById('public-map')?.scrollIntoView({ behavior: 'smooth' });
-                }}
-                className="bg-white hover:bg-[#FFF78D]/35 border border-[#DCE4D7] rounded-2xl p-4 text-left shadow-sm transition"
-              >
-                <p className="font-bold text-sm text-[#283F24]">{t.categories[cat] || cat}</p>
-                <p className="text-xs text-[#467235] font-semibold mt-1">{count} reports →</p>
-              </button>
-            );
-          })}
-        </div>
-      </section>
-
+    <main className={citizenTab==='map'?'landing map-page':'landing'}>
+      {citizenTab!=='map' && <Introduction loading={loadingReports} t={t} stats={stats} categories={categoriesList} complaints={state.complaints}
+        report={()=>{
+          if(live) return live.openResident('report');
+          setActiveRole('citizen');
+          setCitizenTab('report');
+        }}
+        choose={category=>{
+          setMapPresetCategory(category);
+          setMapWard('');
+          setCitizenTab('map');
+          window.scrollTo(0,0);
+        }}/>}
       {/* Public Complaint Tracker */}
-      <section id="tracker" className="max-w-7xl mx-auto px-4 sm:px-6 py-6">
-        <div className="bg-white rounded-2xl border border-[#DCE4D7] p-6 shadow-sm">
-          <h2 className="text-xl font-extrabold text-[#283F24]">{t.trackBtn}</h2>
-          <p className="text-xs text-[#52634D] mt-1">
-            {live ? 'Enter the reference from your complaint. Only the category, ward and status are public.' : <>Enter a reference number like <code className="bg-[#FFF78D] px-1.5 py-0.5 rounded text-[#283F24] font-bold">CS-2026-1024</code> or <code className="bg-[#FFF78D] px-1.5 py-0.5 rounded text-[#283F24] font-bold">CS-2026-1028</code>. Zero personal info is exposed publicly.</>}
+      <section id="tracker" className="wrap">
+        <div className="bg-white rounded-2xl border border-[color:var(--line)] p-6 shadow-sm">
+          <h2 className="text-xl font-extrabold text-[color:var(--ink)]">{t.trackBtn}</h2>
+          <p className="text-xs text-[color:var(--muted)] mt-1">
+            {tr('Enter your complaint reference to check its current status.','ప్రస్తుత స్థితి కోసం ఫిర్యాదు సంఖ్యను నమోదు చేయండి.','स्थिति देखने के लिए शिकायत संख्या दर्ज करें।')}
           </p>
-          <div className="flex gap-2 mt-4 max-w-xl">
-            <input
-              type="text"
-              value={trackRefInput}
-              onChange={(e) => setTrackRefInput(e.target.value)}
-              placeholder={live ? 'CS-…' : 'CS-2026-1024'}
-              className="flex-1 px-4 py-2.5 rounded-xl border border-[#DCE4D7] text-sm outline-none focus:ring-2 focus:ring-[#467235]"
-            />
-            <button
-              onClick={() => {
-                const found = state.complaints.find(
-                  (c) => c.refNumber.toLowerCase() === trackRefInput.trim().toLowerCase()
-                );
-                setTrackedId(found?.id || 'NOT_FOUND');
-              }}
-              className="px-5 py-2.5 rounded-xl bg-[#467235] hover:bg-[#283F24] text-white font-bold text-sm transition"
-            >
-              Search
-            </button>
-          </div>
-          {trackResult === 'NOT_FOUND' && (
-            <p className="mt-3 text-sm text-[#283F24] bg-[#FFF78D] inline-block px-3 py-1 rounded-lg font-semibold">
-              No complaint found with that reference number.
+          <form className="lookup" onSubmit={e=>{
+            e.preventDefault();
+            setTrackedRef(trackRefInput.trim().toUpperCase());
+          }}>
+            <input id="reference" required aria-label={t.trackBtn} value={trackRefInput}
+              onChange={e=>{setTrackRefInput(e.target.value);setTrackedRef(null)}} placeholder="CS-…"/>
+            <button className="primary"><Search size={17}/>{tr('Search','వెతకండి','खोजें')}</button>
+          </form>
+          {trackResult === 'NOT_FOUND' && (!live || live.ready) && (
+            <p role="status" className="mt-3 text-sm text-[color:var(--ink)] bg-[var(--wash)] inline-block px-3 py-1 rounded-lg font-semibold">
+              {tr('No complaint found with that reference number.')}
             </p>
           )}
           {trackResult && trackResult !== 'NOT_FOUND' && (
-            <div className="mt-4 p-4 rounded-xl bg-[#F7F9F5] border border-[#DCE4D7] flex flex-wrap items-center justify-between gap-3">
+            <div role="status" className="mt-4 p-4 rounded-xl bg-[var(--page)] border border-[color:var(--line)] flex flex-wrap items-center justify-between gap-3">
               <div>
-                <span className="text-xs font-mono font-bold text-[#467235]">{trackResult.refNumber}</span>
-                <p className="font-bold text-[#283F24]">{trackResult.title}</p>
-                <p className="text-xs text-[#52634D]">{trackResult.ward} · {trackResult.reporterAlias}</p>
+                <span className="text-xs font-mono font-bold text-[color:var(--accent)]">{trackResult.refNumber}</span>
+                <p className="font-bold text-[color:var(--ink)]">{live ? t.categories[trackResult.category] : trackResult.title}</p>
+                <p className="text-xs text-[color:var(--muted)]">{trackResult.ward}</p>
               </div>
               <div className="flex items-center gap-3">
                 <span className={`text-xs font-bold px-3 py-1 rounded-full border ${statusPillClass(trackResult.status)}`}>
                   {t.statuses[trackResult.status] || trackResult.status}
                 </span>
                 <button
-                  onClick={() => live ? live.openResident('complaints') : setSelectedComplaintId(trackResult.id)}
-                  className="text-xs font-bold text-[#467235] hover:underline"
+                  onClick={() => live ? live.openResident('complaints',undefined,trackResult.id) : setSelectedComplaintId(trackResult.id)}
+                  className="text-xs font-bold text-[color:var(--accent)] hover:underline"
                 >
-                  {live ? 'My reports on this browser' : 'Timeline →'}
+                  {live ? tr('My reports on this browser') : 'Timeline →'}
                 </button>
               </div>
+              <TrackingSteps status={trackResult.status} t={t}/>
+              <button className="text-sm underline" onClick={()=>{
+                setMapPresetCategory('ALL');
+                setMapWard(trackResult.ward);
+                setMapVersion(n=>n+1);
+                requestAnimationFrame(()=>document.querySelector('.issue-map')?.scrollIntoView({behavior:'smooth'}));
+              }}>{tr('View ward reports','వార్డు నివేదికలు','वार्ड की रिपोर्टें')}</button>
             </div>
           )}
         </div>
       </section>
 
       {/* Embedded Interactive Map */}
-      <section id="public-map" className="max-w-7xl mx-auto px-4 sm:px-6 py-6">
-        <CitySevaMap
+      <section id="public-map" className="wrap space-y-4">
+        {citizenTab==='map' && <div className="space-y-3">
+          <LocationPicker value={mapDraft} onChange={setMapDraft} preview/>
+          {hasPin(mapDraft) && !mapDraft.locating && <button className="primary px-5 py-3" onClick={()=>{
+            if(live) return live.openResident('report',mapDraft);
+            setReportForm(p=>({...p,location:mapDraft}));
+            navigateVisitor('report');
+          }}>{tr('Report at this pin','ఇక్కడ ఫిర్యాదు చేయండి','इस पिन पर रिपोर्ट करें')}</button>}
+        </div>}
+        <IssueMap t={t} loading={loadingReports}
           complaints={state.complaints}
           wards={state.wards}
-          categoriesList={categoriesList}
           lang={lang}
-          key={mapPresetCategory} initialCategory={mapPresetCategory}
+          key={mapVersion+mapPresetCategory+mapWard} initialCategory={mapPresetCategory} initialWard={mapWard} publicView
           onSelectComplaint={(c) => {
-            if (!live) return setSelectedComplaintId(c.id);
             setTrackRefInput(c.refNumber);
-            setTrackedId(c.id);
+            setTrackedRef(c.refNumber.toUpperCase());
             document.getElementById('tracker')?.scrollIntoView({behavior:'smooth'});
           }}
         />
       </section>
 
-      {/* AI Features Overview */}
-      <section className="max-w-7xl mx-auto px-4 sm:px-6 py-10">
-        <div className="bg-[#FFF78D]/50 border border-[#FFBF00] rounded-2xl p-6 sm:p-8">
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-5">
-            <h2 className="text-2xl font-extrabold text-[#283F24] flex items-center gap-2">
-              <Sparkles className="w-6 h-6 text-[#467235]" /> AI-Powered Civic Triage
-            </h2>
-            <span className="text-xs font-bold px-3 py-1 rounded-full bg-[#283F24] text-[#FFF78D]">
-              Human-in-the-loop: Officers make final decisions
-            </span>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            {[
-              { title: 'Smart Classification', desc: 'Suggests issue category from photo & description via Gemini AI.' },
-              { title: 'Duplicate Detection', desc: 'Matches ward, category & keywords against open complaints.' },
-              { title: 'Priority Scoring', desc: 'Transparent urgency ranking with clear safety reasoning.' },
-              { title: 'Hotspot Analysis', desc: 'Identifies recurring ward clusters via thermal density overlay.' }
-            ].map((item, i) => (
-              <div key={i} className="bg-white rounded-xl p-4 border border-[#DCE4D7]">
-                <h3 className="font-bold text-[#283F24] text-sm">{item.title}</h3>
-                <p className="text-xs text-[#52634D] mt-1 leading-relaxed">{item.desc}</p>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* Footer */}
-      <footer className="bg-[#283F24] text-white/90 py-8 px-4 sm:px-6 mt-8">
-        <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-4 text-xs">
-          <div>
-            <p className="font-extrabold text-white text-sm">CitySeva Civic Ecosystem</p>
-            <p className="text-[#FFF78D] mt-0.5">{t.tagline}</p>
-          </div>
-          <p className="text-white/75">{live?.label || t.demoBadge}</p>
-        </div>
-      </footer>
-    </div>
+      {citizenTab!=='map' && <Process t={t}/>}
+      <footer><div className="wrap"><strong>CitySeva</strong><span>{t.tagline}</span>
+        <small>{live?.label || t.demoBadge}</small></div></footer>
+    </main>
   );
 
-  // ==========================================================================
-  // 2. CITIZEN PORTAL (MOBILE-FIRST WITH BOTTOM NAV)
+  // 2. CITIZEN PORTAL
   // ==========================================================================
   const renderCitizenPortal = () => (
-    <div className="min-h-screen bg-[#F7F9F5] pb-24 sm:pb-10">
+    <main className="resident min-h-screen bg-[var(--page)] pb-24 sm:pb-10">
       <div className="max-w-4xl mx-auto px-4 pt-6 space-y-6">
-        {live && <p className="text-sm text-[#52634D]">No sign-in needed. Save your reference number to track progress anywhere. Use this browser to view photos or confirm repairs.</p>}
-        {/* Desktop sub-nav */}
-        <div className="hidden sm:flex items-center gap-2 bg-white p-1.5 rounded-2xl border border-[#DCE4D7] w-fit shadow-sm">
-          {[
-            { id: 'home', label: t.home, icon: Home },
-            { id: 'report', label: t.report, icon: Camera },
-            { id: 'map', label: t.map, icon: Compass },
-            { id: 'complaints', label: t.myIssues, icon: FileText },
-            { id: 'profile', label: live ? 'Privacy' : t.profile, icon: User }
-          ].map((tab) => (
-            <button
-              key={tab.id}
-              onClick={() => setCitizenTab(tab.id)}
-              className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition ${
-                citizenTab === tab.id ? 'bg-[#467235] text-white' : 'text-[#52634D] hover:bg-[#E9F2E5]'
-              }`}
-            >
-              <tab.icon className="w-3.5 h-3.5" /> {tab.label}
-            </button>
-          ))}
-        </div>
-
+        {live && <p className="text-sm text-[color:var(--muted)]">{tr('No sign-in needed. Save your reference number to track progress anywhere. Use this browser to view photos or confirm repairs.')}</p>}
         {/* HOME */}
         {citizenTab === 'home' && (
           <div className="space-y-5">
-            <div className="bg-gradient-to-r from-[#283F24] to-[#467235] text-white rounded-2xl p-6 shadow-md">
-              <h1 className="text-2xl font-extrabold">{live ? 'Your reports on this browser' : t.helloCitizen}</h1>
-              <p className="text-sm text-[#FFF78D] mt-0.5">{t.citizenSub}</p>
+            <div className="bg-gradient-to-r from-[#103d2b] to-[#196040] text-white rounded-2xl p-6 shadow-md">
+              <h1 className="text-2xl font-extrabold">{live ? tr('Your reports on this browser') : t.helloCitizen}</h1>
+              <p className="text-sm text-[#ffeed0] mt-0.5">{t.citizenSub}</p>
               <button
                 onClick={() => setCitizenTab('report')}
-                className="mt-5 w-full py-3.5 px-5 rounded-xl bg-[#FFBF00] hover:bg-[#FFF78D] text-[#283F24] font-extrabold text-sm flex items-center justify-center gap-2 shadow transition"
+                className="mt-5 w-full py-3.5 px-5 rounded-xl bg-[#196040] hover:bg-[#10452d] text-white font-extrabold text-sm flex items-center justify-center gap-2 shadow transition"
               >
                 <Camera className="w-5 h-5" /> {t.reportBtn}
               </button>
             </div>
 
             <div className="grid grid-cols-2 gap-3.5">
-              <button onClick={() => setCitizenTab('map')} className="bg-white p-5 rounded-2xl border border-[#DCE4D7] text-left shadow-sm hover:border-[#467235]">
-                <Compass className="w-6 h-6 text-[#467235] mb-2" />
-                <p className="font-bold text-sm text-[#283F24]">{t.exploreMap}</p>
-                <p className="text-xs text-[#52634D]">{state.complaints.length} active pins</p>
+              <button onClick={() => setCitizenTab('map')} className="bg-white p-5 rounded-2xl border border-[color:var(--line)] text-left shadow-sm hover:border-[#70a189]">
+                <Compass className="w-6 h-6 text-[color:var(--accent)] mb-2" />
+                <p className="font-bold text-sm text-[color:var(--ink)]">{t.exploreMap}</p>
+                <p className="text-xs text-[color:var(--muted)]">{state.complaints.length} active pins</p>
               </button>
-              <button onClick={() => setCitizenTab('complaints')} className="bg-white p-5 rounded-2xl border border-[#DCE4D7] text-left shadow-sm hover:border-[#467235]">
-                <FileText className="w-6 h-6 text-[#467235] mb-2" />
-                <p className="font-bold text-sm text-[#283F24]">{t.myComplaints}</p>
-                <p className="text-xs text-[#52634D]">Track timelines</p>
+              <button onClick={() => setCitizenTab('complaints')} className="bg-white p-5 rounded-2xl border border-[color:var(--line)] text-left shadow-sm hover:border-[#70a189]">
+                <FileText className="w-6 h-6 text-[color:var(--accent)] mb-2" />
+                <p className="font-bold text-sm text-[color:var(--ink)]">{t.myComplaints}</p>
+                <p className="text-xs text-[color:var(--muted)]">{tr('Track timelines')}</p>
               </button>
-              <button onClick={() => setShowNotifDrawer(true)} className="bg-white p-5 rounded-2xl border border-[#DCE4D7] text-left shadow-sm hover:border-[#467235]">
-                <Bell className="w-6 h-6 text-[#FFBF00] mb-2" />
-                <p className="font-bold text-sm text-[#283F24]">{t.notifications}</p>
-                <p className="text-xs text-[#52634D]">{unreadCount} unread</p>
+              <button onClick={() => setShowNotifDrawer(true)} className="bg-white p-5 rounded-2xl border border-[color:var(--line)] text-left shadow-sm hover:border-[#70a189]">
+                <Bell className="w-6 h-6 text-[#f1cc91] mb-2" />
+                <p className="font-bold text-sm text-[color:var(--ink)]">{t.notifications}</p>
+                <p className="text-xs text-[color:var(--muted)]">{unreadCount} unread</p>
               </button>
-              <button onClick={() => setCitizenTab('profile')} className="bg-white p-5 rounded-2xl border border-[#DCE4D7] text-left shadow-sm hover:border-[#467235]">
-                <User className="w-6 h-6 text-[#283F24] mb-2" />
-                <p className="font-bold text-sm text-[#283F24]">{live ? 'Privacy' : t.profile}</p>
-                <p className="text-xs text-[#52634D]">Privacy settings</p>
+              <button onClick={() => setCitizenTab('profile')} className="bg-white p-5 rounded-2xl border border-[color:var(--line)] text-left shadow-sm hover:border-[#70a189]">
+                <User className="w-6 h-6 text-[color:var(--ink)] mb-2" />
+                <p className="font-bold text-sm text-[color:var(--ink)]">{live ? tr('Privacy') : t.profile}</p>
+                <p className="text-xs text-[color:var(--muted)]">{tr('Privacy settings')}</p>
               </button>
             </div>
 
             {stats.awaiting > 0 && (
-              <div className="bg-[#FFF78D] border border-[#FFBF00] rounded-2xl p-4 space-y-2">
-                <p className="text-xs font-extrabold text-[#283F24] uppercase tracking-wider">
+              <div className="bg-[var(--wash)] border border-[#dfad5d] rounded-2xl p-4 space-y-2">
+                <p className="text-xs font-extrabold text-[color:var(--ink)] uppercase tracking-wider">
                   Action Needed · Confirm Resolution ({stats.awaiting})
                 </p>
                 {state.complaints
                   .filter((c) => c.status === 'Awaiting Confirmation')
                   .map((c) => (
-                    <div key={c.id} className="bg-white p-3 rounded-xl flex items-center justify-between gap-2 border border-[#DCE4D7]">
+                    <div key={c.id} className="bg-white p-3 rounded-xl flex items-center justify-between gap-2 border border-[color:var(--line)]">
                       <div>
-                        <span className="text-[11px] font-mono font-bold text-[#467235]">{c.refNumber}</span>
-                        <p className="font-bold text-xs text-[#283F24]">{c.title}</p>
+                        <span className="text-[11px] font-mono font-bold text-[color:var(--accent)]">{c.refNumber}</span>
+                        <p className="font-bold text-xs text-[color:var(--ink)]">{c.title}</p>
                       </div>
                       <button
                         onClick={() => setSelectedComplaintId(c.id)}
-                        className="px-3 py-1.5 rounded-lg bg-[#467235] text-white text-xs font-bold shrink-0"
+                        className="px-3 py-1.5 rounded-lg bg-[#196040] text-white text-xs font-bold shrink-0"
                       >
-                        Review Proof
+                        {tr('Review Proof')}
                       </button>
                     </div>
                   ))}
@@ -2208,27 +1639,27 @@ export default function App({live}) {
 
         {/* REPORT FORM */}
         {citizenTab === 'report' && (
-          <form onSubmit={handleSubmitReport} className="bg-white rounded-2xl border border-[#DCE4D7] p-5 sm:p-6 shadow-sm space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#DCE4D7] pb-3">
+          <form onSubmit={handleSubmitReport} className="bg-white rounded-2xl border border-[color:var(--line)] p-5 sm:p-6 shadow-sm space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[color:var(--line)] pb-3">
               <div>
-                <h2 className="text-lg font-extrabold text-[#283F24]">{t.reportBtn}</h2>
-                <p className="text-xs text-[#52634D]">Attach photo & drop an approximate public map pin.</p>
+                <h2 className="text-lg font-extrabold text-[color:var(--ink)]">{t.reportBtn}</h2>
+                <p className="text-xs text-[color:var(--muted)]">{tr('Enter the address and nearby places. A map pin is optional.','చిరునామా రాయండి. పిన్ ఐచ్ఛికం.','पता लिखें। पिन लगाना वैकल्पिक है।')}</p>
               </div>
               <button
                 type="button"
                 onClick={handleRunAI}
                 disabled={aiLoading}
-                className="px-4 py-2 rounded-xl bg-[#FFBF00] hover:bg-[#FFF78D] text-[#283F24] text-xs font-extrabold flex items-center gap-1.5 shadow-sm disabled:opacity-60"
+                className="px-4 py-2 rounded-xl bg-[#196040] hover:bg-[#10452d] text-white text-xs font-extrabold flex items-center gap-1.5 shadow-sm disabled:opacity-60"
               >
-                <Sparkles className="w-4 h-4" /> {aiLoading ? 'Analyzing...' : t.analyzeAI}
+                <Sparkles className="w-4 h-4" /> {aiLoading ? 'Analyzing...' : tr('Suggest a category','వర్గం సూచించండి','श्रेणी सुझाएँ')}
               </button>
             </div>
 
             {aiPreview && (
-              <div className="p-4 rounded-xl bg-[#FFF78D]/70 border border-[#FFBF00] space-y-2 text-[#283F24]">
+              <div className="p-4 rounded-xl bg-[var(--wash)]/70 border border-[#dfad5d] space-y-2 text-[color:var(--ink)]">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-extrabold flex items-center gap-1.5">
-                    <Sparkles className="w-4 h-4" /> AI Suggestion Only — Authorized Officer Decides
+                    <Sparkles className="w-4 h-4" /> {tr('Suggested classification','సూచించిన వర్గం','सुझाई गई श्रेणी')}
                   </span>
                   <button
                     type="button"
@@ -2236,28 +1667,28 @@ export default function App({live}) {
                       setReportForm((p) => ({ ...p, category: aiPreview.category }));
                       showToast('AI category suggestion applied!');
                     }}
-                    className="px-3 py-1 rounded-lg bg-[#283F24] text-[#FFF78D] text-xs font-bold"
+                    className="px-3 py-1 rounded-lg bg-[#103d2b] text-[#ffeed0] text-xs font-bold"
                   >
                     {t.applyAI}
                   </button>
                 </div>
                 <div className="grid grid-cols-3 gap-2 text-xs">
-                  <div className="bg-white p-2 rounded-lg border border-[#DCE4D7]">
-                    <span className="text-[#52634D] block">Category</span>
+                  <div className="bg-white p-2 rounded-lg border border-[color:var(--line)]">
+                    <span className="text-[color:var(--muted)] block">Category</span>
                     <strong>{aiPreview.category}</strong>
                   </div>
-                  <div className="bg-white p-2 rounded-lg border border-[#DCE4D7]">
-                    <span className="text-[#52634D] block">Priority</span>
+                  <div className="bg-white p-2 rounded-lg border border-[color:var(--line)]">
+                    <span className="text-[color:var(--muted)] block">{tr('Priority')}</span>
                     <strong>{aiPreview.priority}</strong>
                   </div>
-                  <div className="bg-white p-2 rounded-lg border border-[#DCE4D7]">
-                    <span className="text-[#52634D] block">Department</span>
+                  <div className="bg-white p-2 rounded-lg border border-[color:var(--line)]">
+                    <span className="text-[color:var(--muted)] block">{tr('Department')}</span>
                     <strong>{aiPreview.department}</strong>
                   </div>
                 </div>
                 <p className="text-xs"><strong>Reason:</strong> {aiPreview.priorityReason}</p>
                 {aiPreview.duplicates?.length > 0 && (
-                  <p className="text-xs bg-white/90 border border-[#FFBF00] p-2 rounded-lg font-semibold">
+                  <p className="text-xs bg-white/90 border border-[#dfad5d] p-2 rounded-lg font-semibold">
                     Possible Duplicate(s): {aiPreview.duplicates.map((d) => `${d.refNumber} (${d.title})`).join(', ')}
                   </p>
                 )}
@@ -2266,79 +1697,62 @@ export default function App({live}) {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               <div>
-                <label className="block text-xs font-bold text-[#283F24] mb-1">Category</label>
+                <label className="block text-xs font-bold text-[color:var(--ink)] mb-1" htmlFor="issue-category">{tr("Category","వర్గం","श्रेणी")}</label>
                 <select
-                  value={reportForm.category}
+                  id="issue-category" value={reportForm.category}
                   onChange={(e) => setReportForm({ ...reportForm, category: e.target.value })}
-                  className="w-full px-3 py-2.5 rounded-xl border border-[#DCE4D7] text-sm"
+                  className="w-full px-3 py-2.5 rounded-xl border border-[color:var(--line)] text-sm"
                 >
                   {categoriesList.map((c) => (
                     <option key={c} value={c}>{t.categories[c] || c}</option>
                   ))}
                 </select>
               </div>
-              <div>
-                <label className="block text-xs font-bold text-[#283F24] mb-1">Ward / Locality</label>
-                <select
-                  value={reportForm.ward}
-                  onChange={(e) => setReportForm({ ...reportForm, ward: e.target.value })}
-                  className="w-full px-3 py-2.5 rounded-xl border border-[#DCE4D7] text-sm"
-                >
-                  {state.wards.map((w) => (
-                    <option key={w.id} value={w.name}>{w.name}</option>
-                  ))}
-                </select>
-              </div>
+              <AddressBox required value={reportForm.location} onChange={location=>setReportForm(p=>({...p,location}))}/>
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-[#283F24] mb-1">Issue Title</label>
+              <label className="block text-xs font-bold text-[color:var(--ink)] mb-1" htmlFor="issue-title">{tr("Issue Title","సమస్య శీర్షిక","समस्या का शीर्षक")}</label>
               <input
                 type="text"
-                maxLength={160} value={reportForm.title}
+                maxLength={160} id="issue-title" value={reportForm.title}
                 onChange={(e) => setReportForm({ ...reportForm, title: e.target.value })}
-                placeholder="e.g., Deep pothole near Main Road bus stop"
-                className="w-full px-3 py-2.5 rounded-xl border border-[#DCE4D7] text-sm"
+                placeholder={tr('e.g., Deep pothole near Main Road bus stop')}
+                className="w-full px-3 py-2.5 rounded-xl border border-[color:var(--line)] text-sm"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-[#283F24] mb-1">Description *</label>
+              <label className="block text-xs font-bold text-[color:var(--ink)] mb-1" htmlFor="issue-description">{tr("Description *","వివరణ *","विवरण *")}</label>
               <textarea
                 rows={3}
                 required
-                maxLength={4000} value={reportForm.description}
+                maxLength={4000} id="issue-description" value={reportForm.description}
                 onChange={(e) => setReportForm({ ...reportForm, description: e.target.value })}
-                placeholder="Describe the civic issue clearly..."
-                className="w-full px-3 py-2.5 rounded-xl border border-[#DCE4D7] text-sm"
+                placeholder={tr('Describe the civic issue clearly...')}
+                className="w-full px-3 py-2.5 rounded-xl border border-[color:var(--line)] text-sm"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-[#283F24] mb-1">Photo Evidence</label>
+              <label className="block text-xs font-bold text-[color:var(--ink)] mb-1">{tr('Photo Evidence')}</label>
               <div className="flex flex-wrap items-center gap-3">
-                <label className="cursor-pointer px-4 py-2 rounded-xl border border-dashed border-[#467235] bg-[#F7F9F5] text-xs font-bold text-[#283F24] flex items-center gap-2">
-                  <Upload className="w-4 h-4 text-[#467235]" /> Upload Photo
+                <label className="cursor-pointer px-4 py-2 rounded-xl border border-dashed border-[#70a189] bg-[var(--page)] text-xs font-bold text-[color:var(--ink)] flex items-center gap-2">
+                  <Upload className="w-4 h-4 text-[color:var(--accent)]" /> {tr('Upload Photo')}
                   <input
                     type="file"
                     accept={live ? 'image/jpeg,image/png,image/webp' : 'image/*'}
-                    className="hidden"
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      if (!file) return;
-                      const reader = new FileReader();
-                      reader.onload = (ev) => setReportForm((p) => ({ ...p, beforePhoto: ev.target.result }));
-                      reader.readAsDataURL(file);
-                    }}
+                    className="sr-only"
+                    onChange={e=>selectPhoto(e,photo=>setReportForm(p=>({...p,beforePhoto:photo})))}
                   />
                 </label>
                 {reportForm.beforePhoto && (
                   <div className="relative">
-                    <img src={reportForm.beforePhoto} alt="Preview" className="h-16 w-24 object-cover rounded-xl border border-[#DCE4D7]" />
+                    <img src={reportForm.beforePhoto} alt="Preview" className="h-16 w-24 object-cover rounded-xl border border-[color:var(--line)]" />
                     <button
                       type="button"
-                      onClick={() => setReportForm((p) => ({ ...p, beforePhoto: '' }))}
-                      className="absolute -top-2 -right-2 w-5 h-5 rounded-full bg-[#283F24] text-white flex items-center justify-center"
+                      aria-label={tr("Close","మూసివేయండి","बंद करें")} onClick={() => setReportForm((p) => ({ ...p, beforePhoto: '' }))}
+                      className="absolute -top-2 -right-2 w-7 h-7 rounded-full bg-[#103d2b] text-white flex items-center justify-center"
                     >
                       <X className="w-3 h-3" />
                     </button>
@@ -2347,34 +1761,15 @@ export default function App({live}) {
               </div>
             </div>
 
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <label className="text-xs font-bold text-[#283F24]">Approximate Location Pin</label>
-                <button
-                  type="button"
-                  onClick={() => setShowGpsDialog(true)}
-                  className="text-xs font-bold text-[#467235] hover:underline flex items-center gap-1"
-                >
-                  <Navigation className="w-3.5 h-3.5" /> Use GPS Location
-                </button>
-              </div>
-              <CitySevaMap
-                complaints={[]}
-                wards={state.wards}
-                categoriesList={categoriesList}
-                lang={lang}
-                pickMode
-                pickedLocation={{ lat: reportForm.lat, lng: reportForm.lng }}
-                onPickLocation={(loc) => setReportForm((p) => ({ ...p, lat: loc.lat, lng: loc.lng }))}
-              />
-            </div>
+            <LocationPicker value={reportForm.location} onChange={location=>setReportForm(p=>({...p,location}))}/>
 
-            <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setCitizenTab('home')} className="px-4 py-2.5 rounded-xl border border-[#DCE4D7] text-xs font-bold text-[#52634D]">
-                Cancel
+            <div className="flex flex-wrap justify-end gap-2 pt-2">
+              <button type="button" onClick={() => navigateVisitor('home')} className="px-4 py-2.5 rounded-xl border border-[color:var(--line)] text-xs font-bold text-[color:var(--muted)]">
+                {tr('Cancel')}
               </button>
-              <button type="submit" className="px-6 py-2.5 rounded-xl bg-[#467235] hover:bg-[#283F24] text-white font-bold text-sm flex items-center gap-2 shadow">
-                <Send className="w-4 h-4" /> {t.submitReport}
+              {live && !live.ready && <p role="status">{tr('Reconnect to submit. Your draft stays on this page.','సమర్పించడానికి మళ్లీ కనెక్ట్ అవ్వండి.','भेजने के लिए दोबारा कनेक्ट करें।')}</p>}
+              <button type="submit" disabled={preparing || saving || reportForm.location.locating || (live && !live.ready)} className="px-6 py-2.5 rounded-xl bg-[#196040] hover:bg-[#103d2b] text-white font-bold text-sm flex items-center gap-2 shadow">
+                <Send className="w-4 h-4" /> {preparing ? tr('Preparing photo…') : t.submitReport}
               </button>
             </div>
           </form>
@@ -2382,10 +1777,9 @@ export default function App({live}) {
 
         {/* MAP */}
         {citizenTab === 'map' && (
-          <CitySevaMap
+          <IssueMap t={t}
             complaints={state.complaints}
             wards={state.wards}
-            categoriesList={categoriesList}
             lang={lang}
             onSelectComplaint={(c) => setSelectedComplaintId(c.id)}
           />
@@ -2394,26 +1788,26 @@ export default function App({live}) {
         {/* MY COMPLAINTS */}
         {citizenTab === 'complaints' && (
           <div className="space-y-3">
-            <h2 className="text-xl font-extrabold text-[#283F24]">{t.myComplaints} ({state.complaints.length})</h2>
-            {live && !state.complaints.length && <p>No reports on this browser yet. <button className="font-bold underline" onClick={()=>setCitizenTab('report')}>{t.reportBtn}</button></p>}
+            <h2 className="text-xl font-extrabold text-[color:var(--ink)]">{t.myComplaints} ({loadingReports ? '…' : state.complaints.length})</h2>
+            {live?.ready && !state.complaints.length && <p>{tr('No reports on this browser yet.')} <button className="font-bold underline" onClick={()=>setCitizenTab('report')}>{t.reportBtn}</button></p>}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
               {state.complaints.map((c) => (
                 <button
                   key={c.id}
                   onClick={() => setSelectedComplaintId(c.id)}
-                  className="bg-white rounded-2xl border border-[#DCE4D7] p-3.5 shadow-sm hover:border-[#467235] flex gap-3.5 text-left transition"
+                  className="bg-white rounded-2xl border border-[color:var(--line)] p-3.5 shadow-sm hover:border-[#70a189] flex gap-3.5 text-left transition"
                 >
-                  <Evidence live={live} key={c.beforePhoto} src={c.beforePhoto} alt={c.title} className="w-20 h-20 rounded-xl object-cover shrink-0 border border-[#DCE4D7]" />
+                  <Evidence live={live} key={c.beforePhoto} src={c.beforePhoto} alt={c.title} className="w-20 h-20 rounded-xl object-cover shrink-0 border border-[color:var(--line)]" />
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-mono font-bold text-[#467235]">{c.refNumber}</span>
+                      <span className="text-[11px] font-mono font-bold text-[color:var(--accent)]">{c.refNumber}</span>
                       <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${statusPillClass(c.status)}`}>
                         {t.statuses[c.status] || c.status}
                       </span>
                     </div>
-                    <p className="font-bold text-sm text-[#283F24] truncate mt-1">{c.title}</p>
-                    <p className="text-xs text-[#52634D] truncate">{c.ward}</p>
-                    <p className="text-[11px] text-[#52634D]/80 mt-1.5">Updated {timeAgo(c.updatedAt)}</p>
+                    <p className="font-bold text-sm text-[color:var(--ink)] truncate mt-1">{c.title}</p>
+                    <p className="text-xs text-[color:var(--muted)] truncate">{c.address || c.ward}</p>
+                    <p className="text-[11px] text-[color:var(--muted)]/80 mt-1.5">Updated {timeAgo(c.updatedAt)}</p>
                   </div>
                 </button>
               ))}
@@ -2423,19 +1817,19 @@ export default function App({live}) {
 
         {/* PROFILE */}
         {citizenTab === 'profile' && (
-          <div className="bg-white rounded-2xl border border-[#DCE4D7] p-6 shadow-sm space-y-4">
+          <div className="bg-white rounded-2xl border border-[color:var(--line)] p-6 shadow-sm space-y-4">
             <div className="flex items-center gap-4">
-              <div className="w-14 h-14 rounded-2xl bg-[#283F24] text-[#FFF78D] flex items-center justify-center font-extrabold text-xl">
+              <div className="w-14 h-14 rounded-2xl bg-[#103d2b] text-[#ffeed0] flex items-center justify-center font-extrabold text-xl">
                 {live ? <Lock/> : 'VR'}
               </div>
               <div>
-                <h3 className="font-extrabold text-lg text-[#283F24]">{live ? 'Guest reporting' : 'Varshitha R.'}</h3>
-                <p className="text-xs text-[#52634D]">{live ? 'No account needed' : 'Verified Citizen · Ward 12 - Main Road'}</p>
+                <h3 className="font-extrabold text-lg text-[color:var(--ink)]">{live ? tr('Guest reporting') : 'Varshitha R.'}</h3>
+                <p className="text-xs text-[color:var(--muted)]">{live ? tr('No account needed') : 'Verified Citizen · Ward 12 - Main Road'}</p>
               </div>
             </div>
-            <div className="p-4 rounded-xl bg-[#F7F9F5] border border-[#DCE4D7] text-xs text-[#52634D] space-y-1">
-              <p className="font-bold text-[#283F24] flex items-center gap-1.5">
-                <Lock className="w-3.5 h-3.5 text-[#467235]" /> Privacy Protection Active
+            <div className="p-4 rounded-xl bg-[var(--page)] border border-[color:var(--line)] text-xs text-[color:var(--muted)] space-y-1">
+              <p className="font-bold text-[color:var(--ink)] flex items-center gap-1.5">
+                <Lock className="w-3.5 h-3.5 text-[color:var(--accent)]" /> {tr('Privacy Protection Active')}
               </p>
               <p>{live ? 'Keep your reference number to track the status anywhere. Private details, photos and resolution actions are available only in the browser used to report the issue. Clearing site data removes that access.' : 'Your phone number and email are never published on the public map or tracker.'}</p>
             </div>
@@ -2443,28 +1837,7 @@ export default function App({live}) {
         )}
       </div>
 
-      {/* Mobile Bottom Nav */}
-      <nav className="sm:hidden fixed bottom-0 inset-x-0 bg-white border-t border-[#DCE4D7] px-2 py-2 flex justify-around z-30">
-        {[
-          { id: 'home', label: t.home, icon: Home },
-          { id: 'report', label: t.report, icon: Camera },
-          { id: 'map', label: t.map, icon: Compass },
-          { id: 'complaints', label: t.myIssues, icon: FileText },
-          { id: 'profile', label: live ? 'Privacy' : t.profile, icon: User }
-        ].map((item) => (
-          <button
-            key={item.id}
-            onClick={() => setCitizenTab(item.id)}
-            className={`flex flex-col items-center gap-0.5 text-[10px] font-bold px-2 ${
-              citizenTab === item.id ? 'text-[#467235]' : 'text-[#52634D]'
-            }`}
-          >
-            <item.icon className="w-5 h-5" />
-            {item.label}
-          </button>
-        ))}
-      </nav>
-    </div>
+    </main>
   );
 
   // ==========================================================================
@@ -2477,101 +1850,34 @@ export default function App({live}) {
       const matchCat = queueCat === 'All' || c.category === queueCat;
       const matchSt = queueStatus === 'All' || c.status === queueStatus;
       const matchWard = queueWard === 'All' || c.ward === queueWard;
-      const matchOverdue = !queueOverdueOnly || isOverdue(c);
+      const matchOverdue = !queueOverdueOnly || isOverdue(c,today);
       return matchQ && matchCat && matchSt && matchWard && matchOverdue;
     });
-  }, [state.complaints, queueSearch, queueCat, queueStatus, queueWard, queueOverdueOnly]);
-
-  const renderAnalyticsCharts = () => (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-xl font-extrabold text-[#283F24]">Analytics & Civic Insights</h2>
-        <span className="text-[11px] font-bold px-3 py-1 rounded-full bg-[#FFF78D] text-[#283F24] border border-[#FFBF00]">
-          {live?.label || t.demoBadge}
-        </span>
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-        <div className="lg:col-span-2 bg-white p-5 rounded-2xl border border-[#DCE4D7] shadow-sm">
-          <h3 className="font-bold text-sm text-[#283F24] mb-3">Issue Trends Over Time (Reported vs. Resolved)</h3>
-          <div className="h-60">
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={trendData}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#DCE4D7" />
-                <XAxis dataKey="month" tick={{ fontSize: 12, fill: '#52634D' }} />
-                <YAxis tick={{ fontSize: 12, fill: '#52634D' }} />
-                <Tooltip />
-                <Area type="monotone" dataKey="reported" stroke="#283F24" fill="#FFF78D" fillOpacity={0.7} name="Reported" />
-                <Area type="monotone" dataKey="resolved" stroke="#467235" fill="#467235" fillOpacity={0.25} name="Resolved" />
-              </AreaChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
-
-        <div className="bg-white p-5 rounded-2xl border border-[#DCE4D7] shadow-sm flex flex-col justify-between">
-          <h3 className="font-bold text-sm text-[#283F24] mb-2">Top Issue Categories</h3>
-          <div className="h-44">
-            <ResponsiveContainer width="100%" height="100%">
-              <PieChart>
-                <Pie data={categoryChartData} dataKey="value" nameKey="name" innerRadius={42} outerRadius={68} paddingAngle={3}>
-                  {categoryChartData.map((entry, idx) => (
-                    <Cell key={idx} fill={entry.color} />
-                  ))}
-                </Pie>
-                <Tooltip />
-              </PieChart>
-            </ResponsiveContainer>
-          </div>
-          <p className="text-center text-xs text-[#52634D] border-t border-[#DCE4D7] pt-2">
-            Avg Resolution Time: <strong className="text-[#283F24]">2.8 days</strong>
-          </p>
-        </div>
-      </div>
-
-      <div className="bg-white p-5 rounded-2xl border border-[#DCE4D7] shadow-sm">
-        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-          <h3 className="font-bold text-sm text-[#283F24]">Ward Hotspot Ranking (Open vs Closed)</h3>
-          <span className="text-[11px] text-[#52634D]">Compare departments/wards only when underlying pilot data is reliable.</span>
-        </div>
-        <div className="h-56">
-          <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={wardHotspotData}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#DCE4D7" />
-              <XAxis dataKey="name" tick={{ fontSize: 12, fill: '#283F24' }} />
-              <YAxis tick={{ fontSize: 12, fill: '#52634D' }} />
-              <Tooltip />
-              <Bar dataKey="open" fill="#FFBF00" name="Open Issues" radius={[6, 6, 0, 0]} />
-              <Bar dataKey="closed" fill="#467235" name="Resolved" radius={[6, 6, 0, 0]} />
-            </BarChart>
-          </ResponsiveContainer>
-        </div>
-      </div>
-    </div>
-  );
+  }, [state.complaints, queueSearch, queueCat, queueStatus, queueWard, queueOverdueOnly, today]);
 
   const renderAuthorityDashboard = () => (
-    <div className="min-h-screen bg-[#F7F9F5] flex flex-col lg:flex-row">
-      <aside className="lg:w-64 bg-[#283F24] text-white p-4 shrink-0">
+    <div className="min-h-screen bg-[var(--page)] flex flex-col lg:flex-row">
+      <aside className="lg:w-64 bg-[#103d2b] text-white p-4 shrink-0">
         <div className="hidden lg:flex items-center gap-2.5 pb-4 mb-3 border-b border-white/15">
-          <ShieldCheck className="w-6 h-6 text-[#FFBF00]" />
+          <ShieldCheck className="w-6 h-6 text-[#f1cc91]" />
           <div>
-            <p className="font-extrabold leading-tight">Authority Desk</p>
-            <p className="text-[11px] text-[#FFF78D]">{live?.email || 'Officer S. Rao'}</p>
+            <p className="font-extrabold leading-tight">{tr('Authority Desk')}</p>
+            <p className="text-[11px] text-[#ffeed0]">{live?.email || 'Officer S. Rao'}</p>
           </div>
         </div>
         <div className="flex lg:flex-col gap-1.5 overflow-x-auto">
           {[
-            { id: 'dashboard', label: 'Dashboard', icon: ClipboardList },
-            { id: 'queue', label: 'Complaint Queue', icon: Filter },
-            { id: 'map', label: 'Map View', icon: MapPin },
-            { id: 'analytics', label: 'Reports / Analytics', icon: BarChart3 },
+            { id: 'dashboard', label: tr('Dashboard'), icon: ClipboardList },
+            { id: 'queue', label: tr('Complaint Queue'), icon: Filter },
+            { id: 'map', label: tr('Map View'), icon: MapPin },
+            { id: 'analytics', label: tr('Reports / Analytics'), icon: BarChart3 },
             { id: 'settings', label: 'Settings', icon: Settings }
           ].filter(item=>!live || !['settings','users','departments'].includes(item.id)).map((item) => (
             <button
               key={item.id}
-              onClick={() => setOfficerTab(item.id)}
+              aria-current={officerTab===item.id?"page":undefined} onClick={() => setOfficerTab(item.id)}
               className={`px-3.5 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 whitespace-nowrap transition ${
-                officerTab === item.id ? 'bg-[#FFBF00] text-[#283F24]' : 'text-white/85 hover:bg-[#467235]'
+                officerTab === item.id ? 'bg-[#196040] text-white' : 'text-white/85 hover:bg-[#196040]'
               }`}
             >
               <item.icon className="w-4 h-4" /> {item.label}
@@ -2580,22 +1886,22 @@ export default function App({live}) {
         </div>
       </aside>
 
-      <main className="flex-1 p-4 sm:p-6 space-y-6 overflow-x-hidden">
+      <main className="flex-1 min-w-0 p-4 sm:p-6 space-y-6 overflow-x-hidden">
         {/* KPI Strip */}
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
           {[
-            { label: 'Total', value: stats.total, bg: 'bg-white' },
-            { label: 'Pending Review', value: stats.pending, bg: 'bg-[#FFF78D]/60' },
-            { label: 'In Progress', value: stats.inProgress, bg: 'bg-white' },
-            { label: 'Awaiting Verify', value: stats.awaiting, bg: 'bg-[#FFBF00]/25' },
-            { label: 'Resolved', value: stats.resolved, bg: 'bg-[#E9F2E5]' },
-            { label: 'Overdue', value: stats.overdue, bg: 'bg-[#283F24] text-[#FFF78D]' }
+            { label: tr('Total'), value: stats.total, bg: 'bg-white' },
+            { label: tr('Pending Review'), value: stats.pending, bg: 'bg-[var(--wash)]/60' },
+            { label: tr('In Progress'), value: stats.inProgress, bg: 'bg-white' },
+            { label: tr('Awaiting Verify'), value: stats.awaiting, bg: 'bg-[#dfad5d]/25' },
+            { label: tr('Resolved'), value: stats.resolved, bg: 'bg-[var(--wash)]' },
+            { label: tr('Overdue'), value: stats.overdue, bg: 'bg-[#103d2b] text-[#ffeed0]' }
           ].map((kpi, i) => (
-            <div key={i} className={`rounded-2xl border border-[#DCE4D7] p-4 shadow-sm ${kpi.bg}`}>
-              <p className={`text-[11px] font-bold ${kpi.bg.includes('#283F24') ? 'text-[#FFF78D]/85' : 'text-[#52634D]'}`}>
+            <div key={i} className={`rounded-2xl border border-[color:var(--line)] p-4 shadow-sm ${kpi.bg}`}>
+              <p className={`text-[11px] font-bold ${kpi.bg.includes('#103d2b') ? 'text-[#ffeed0]/85' : 'text-[color:var(--muted)]'}`}>
                 {kpi.label}
               </p>
-              <p className={`text-2xl font-extrabold mt-1 ${kpi.bg.includes('#283F24') ? 'text-[#FFBF00]' : 'text-[#283F24]'}`}>
+              <p className={`text-2xl font-extrabold mt-1 ${kpi.bg.includes('#103d2b') ? 'text-[#f1cc91]' : 'text-[color:var(--ink)]'}`}>
                 {kpi.value}
               </p>
             </div>
@@ -2603,60 +1909,61 @@ export default function App({live}) {
         </div>
 
         {(officerTab === 'dashboard' || officerTab === 'queue') && (
-          <div className="bg-white rounded-2xl border border-[#DCE4D7] shadow-sm overflow-hidden">
-            <div className="p-4 border-b border-[#DCE4D7] flex flex-wrap items-center gap-2.5 bg-[#F7F9F5]">
+          <div className="bg-white rounded-2xl border border-[color:var(--line)] shadow-sm overflow-hidden">
+            <div className="p-4 border-b border-[color:var(--line)] flex flex-wrap items-center gap-2.5 bg-[var(--page)]">
               <div className="relative flex-1 min-w-[200px]">
-                <Search className="w-4 h-4 text-[#52634D] absolute left-3 top-1/2 -translate-y-1/2" />
+                <Search className="w-4 h-4 text-[color:var(--muted)] absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
-                  value={queueSearch}
+                  aria-label={tr('Search Ref #, Title, Ward...')} value={queueSearch}
                   onChange={(e) => setQueueSearch(e.target.value)}
-                  placeholder="Search Ref #, Title, Ward..."
-                  className="w-full pl-9 pr-3 py-2 rounded-xl border border-[#DCE4D7] text-xs bg-white"
+                  placeholder={tr('Search Ref #, Title, Ward...')}
+                  className="w-full pl-9 pr-3 py-2 rounded-xl border border-[color:var(--line)] text-xs bg-white"
                 />
               </div>
-              <select value={queueCat} onChange={(e) => setQueueCat(e.target.value)} className="px-2.5 py-2 rounded-xl border border-[#DCE4D7] text-xs bg-white">
-                <option value="All">All Categories</option>
-                {categoriesList.map((c) => <option key={c} value={c}>{c}</option>)}
+              <select aria-label="Category" value={queueCat} onChange={(e) => setQueueCat(e.target.value)} className="px-2.5 py-2 rounded-xl border border-[color:var(--line)] text-xs bg-white">
+                <option value="All">{tr('All Categories')}</option>
+                {categoriesList.map((c) => <option key={c} value={c}>{t.categories[c] || c}</option>)}
               </select>
-              <select value={queueWard} onChange={(e) => setQueueWard(e.target.value)} className="px-2.5 py-2 rounded-xl border border-[#DCE4D7] text-xs bg-white">
-                <option value="All">All Wards</option>
+              <select aria-label="Ward" value={queueWard} onChange={(e) => setQueueWard(e.target.value)} className="px-2.5 py-2 rounded-xl border border-[color:var(--line)] text-xs bg-white">
+                <option value="All">{tr('All Wards')}</option>
                 {state.wards.map((w) => <option key={w.id} value={w.name}>{w.name}</option>)}
               </select>
-              <select value={queueStatus} onChange={(e) => setQueueStatus(e.target.value)} className="px-2.5 py-2 rounded-xl border border-[#DCE4D7] text-xs bg-white">
-                <option value="All">All Statuses</option>
-                {Object.keys(t.statuses).map((s) => <option key={s} value={s}>{s}</option>)}
+              <select aria-label={tr('Status')} value={queueStatus} onChange={(e) => setQueueStatus(e.target.value)} className="px-2.5 py-2 rounded-xl border border-[color:var(--line)] text-xs bg-white">
+                <option value="All">{tr('All Statuses')}</option>
+                {Object.keys(t.statuses).map((s) => <option key={s} value={s}>{t.statuses[s] || s}</option>)}
               </select>
-              <label className="flex items-center gap-1.5 text-xs font-bold text-[#283F24] cursor-pointer px-2">
-                <input type="checkbox" checked={queueOverdueOnly} onChange={(e) => setQueueOverdueOnly(e.target.checked)} className="accent-[#467235]" />
-                Overdue Only
+              <label className="flex items-center gap-1.5 text-xs font-bold text-[color:var(--ink)] cursor-pointer px-2">
+                <input type="checkbox" checked={queueOverdueOnly} onChange={(e) => setQueueOverdueOnly(e.target.checked)} className="accent-[#196040]" />
+                {tr('Overdue Only')}
               </label>
             </div>
 
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-[#E9F2E5] text-[#283F24] uppercase tracking-wider border-b border-[#DCE4D7]">
+              <table className="queue w-full text-left text-xs">
+                <thead className="bg-[var(--wash)] text-[color:var(--ink)] uppercase tracking-wider border-b border-[color:var(--line)]">
                   <tr>
-                    <th className="px-4 py-3">Ref # & Issue</th>
-                    <th className="px-4 py-3">Ward & Dept</th>
-                    <th className="px-4 py-3">Priority</th>
-                    <th className="px-4 py-3">Status</th>
-                    <th className="px-4 py-3">Target</th>
-                    <th className="px-4 py-3">Action</th>
+                    <th className="px-4 py-3">{tr('Ref # & Issue')}</th>
+                    <th className="px-4 py-3">{tr('Ward & Dept')}</th>
+                    <th className="px-4 py-3">{tr('Priority')}</th>
+                    <th className="px-4 py-3">{tr('Status')}</th>
+                    <th className="px-4 py-3">{tr('Target')}</th>
+                    <th className="px-4 py-3">{tr('Action')}</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#DCE4D7]">
+                <tbody className="divide-y divide-[#dce2d4]">
+                  {!filteredQueue.length && <tr><td colSpan={6} className="p-6">{tr("No matching complaints","ఫిర్యాదులు లేవు","कोई शिकायत नहीं मिली")}</td></tr>}
                   {filteredQueue.map((c) => {
-                    const over = isOverdue(c);
+                    const over = isOverdue(c,today);
                     return (
-                      <tr key={c.id} className="hover:bg-[#F7F9F5]">
+                      <tr key={c.id} className="hover:bg-[var(--page)]">
                         <td className="px-4 py-3">
-                          <span className="font-mono font-bold text-[#467235]">{c.refNumber}</span>
-                          <p className="font-bold text-[#283F24] text-sm">{c.title}</p>
+                          <span className="font-mono font-bold text-[color:var(--accent)]">{c.refNumber}</span>
+                          <p className="font-bold text-[color:var(--ink)] text-sm">{c.title}</p>
                         </td>
                         <td className="px-4 py-3">
-                          <p className="font-semibold text-[#1A2617]">{c.ward}</p>
-                          <p className="text-[#52634D]">{c.department}</p>
+                          <p className="font-semibold text-[color:var(--ink)]">{c.ward}</p>
+                          <p className="text-[color:var(--muted)]">{c.department}</p>
                         </td>
                         <td className="px-4 py-3">
                           <span className={`font-bold px-2.5 py-0.5 rounded-full ${priorityPillClass(c.priority)}`}>
@@ -2665,12 +1972,12 @@ export default function App({live}) {
                         </td>
                         <td className="px-4 py-3">
                           <span className={`font-bold px-2.5 py-0.5 rounded-full border ${statusPillClass(c.status)}`}>
-                            {c.status}
+                            {t.statuses[c.status] || c.status}
                           </span>
                         </td>
                         <td className="px-4 py-3">
                           {c.targetDate ? (
-                            <span className={over ? 'font-extrabold text-[#283F24] bg-[#FFBF00] px-2 py-0.5 rounded' : 'text-[#52634D]'}>
+                            <span className={over ? 'font-extrabold text-[#583900] bg-[#ffdf88] px-2 py-0.5 rounded' : 'text-[color:var(--muted)]'}>
                               {c.targetDate} {over ? '(Overdue)' : ''}
                             </span>
                           ) : (
@@ -2685,13 +1992,13 @@ export default function App({live}) {
                                 department: c.department || 'Roads',
                                 team: c.assignedTeam || 'Road Crew Alpha',
                                 priority: c.priority || 'High',
-                                targetDate: c.targetDate || new Date(Date.now()+3*86400000).toISOString().slice(0,10),
+                                targetDate: c.targetDate || localDay(Date.now()+3*86400000),
                                 note: ''
                               });
                             }}
-                            className="px-3 py-1.5 rounded-lg bg-[#467235] hover:bg-[#283F24] text-white font-bold transition"
+                            className="px-3 py-1.5 rounded-lg bg-[#196040] hover:bg-[#103d2b] text-white font-bold transition"
                           >
-                            Inspect & Act
+                            {tr('Inspect & Act')}
                           </button>
                         </td>
                       </tr>
@@ -2704,19 +2011,19 @@ export default function App({live}) {
         )}
 
         {officerTab === 'map' && (
-          <CitySevaMap complaints={state.complaints} wards={state.wards} categoriesList={categoriesList} lang={lang} onSelectComplaint={(c) => setSelectedComplaintId(c.id)} />
+          <IssueMap t={t} complaints={state.complaints} wards={state.wards} onSelectComplaint={(c) => setSelectedComplaintId(c.id)} />
         )}
 
-        {officerTab === 'analytics' && renderAnalyticsCharts()}
+        {officerTab === 'analytics' && <StaffReports state={state} t={t} today={today} label={live?.label || t.demoBadge}/>}
 
         {officerTab === 'settings' && (
-          <div className="bg-white rounded-2xl border border-[#DCE4D7] p-6 space-y-4">
-            <h3 className="font-bold text-[#283F24]">Portal Settings & Demo Controls</h3>
+          <div className="bg-white rounded-2xl border border-[color:var(--line)] p-6 space-y-4">
+            <h3 className="font-bold text-[color:var(--ink)]">Portal Settings & Demo Controls</h3>
             <div className="flex flex-wrap gap-3">
-              <button onClick={handleResetDemo} className="px-4 py-2.5 rounded-xl bg-[#FFBF00] text-[#283F24] font-bold text-xs flex items-center gap-2">
+              <button onClick={handleResetDemo} className="px-4 py-2.5 rounded-xl bg-[#196040] text-white font-bold text-xs flex items-center gap-2">
                 <RefreshCw className="w-4 h-4" /> Reset Demo Data
               </button>
-              <button onClick={handleExportJSON} className="px-4 py-2.5 rounded-xl bg-[#283F24] text-white font-bold text-xs flex items-center gap-2">
+              <button onClick={handleExportJSON} className="px-4 py-2.5 rounded-xl bg-[#103d2b] text-white font-bold text-xs flex items-center gap-2">
                 <Download className="w-4 h-4" /> Export Complaints JSON
               </button>
             </div>
@@ -2735,44 +2042,45 @@ export default function App({live}) {
   );
 
   const renderFieldWorker = () => (
-    <div className="min-h-screen bg-[#F7F9F5] p-4 sm:p-6">
+    <div className="min-h-screen bg-[var(--page)] p-4 sm:p-6">
       <div className="max-w-5xl mx-auto space-y-5">
-        <div className="bg-[#283F24] text-white rounded-2xl p-6 flex flex-wrap items-center justify-between gap-4">
+        <div className="bg-[#103d2b] text-white rounded-2xl p-6 flex flex-wrap items-center justify-between gap-4">
           <div>
             <h1 className="text-2xl font-extrabold flex items-center gap-2">
-              <Wrench className="w-6 h-6 text-[#FFBF00]" /> Field Worker Job Queue
+              <Wrench className="w-6 h-6 text-[#f1cc91]" /> {tr('Field Worker Job Queue')}
             </h1>
-            <p className="text-xs text-[#FFF78D] mt-1">
-              An image alone is not automatic proof — officer review & citizen confirmation are required.
+            <p className="text-xs text-[#ffeed0] mt-1">
+              {tr('An officer reviews each repair before the resident confirms it.','నివాసి నిర్ధారించే ముందు అధికారి మరమ్మతును పరిశీలిస్తారు.','नागरिक की पुष्टि से पहले अधिकारी मरम्मत की जाँच करते हैं।')}
             </p>
           </div>
-          <span className="px-3 py-1.5 rounded-xl bg-[#FFBF00] text-[#283F24] text-xs font-extrabold">
-            {fieldQueue.length} Active Tasks
+          <span className="px-3 py-1.5 rounded-xl bg-[#196040] text-white text-xs font-extrabold">
+            {fieldQueue.length} {tr('Active tasks','పనులు','सक्रिय कार्य')}
           </span>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {!fieldQueue.length && <p>{tr("No assigned tasks","పనులు కేటాయించలేదు","कोई कार्य नहीं सौंपा गया")}</p>}
           {fieldQueue.map((c) => (
-            <div key={c.id} className="bg-white rounded-2xl border border-[#DCE4D7] p-5 shadow-sm space-y-3">
+            <div key={c.id} className="bg-white rounded-2xl border border-[color:var(--line)] p-5 shadow-sm space-y-3">
               <div className="flex items-start justify-between gap-2">
                 <div>
-                  <span className="text-xs font-mono font-bold text-[#467235]">{c.refNumber}</span>
-                  <h3 className="font-bold text-[#283F24]">{c.title}</h3>
-                  <p className="text-xs text-[#52634D]">{c.ward} · {c.assignedTeam}</p>
+                  <span className="text-xs font-mono font-bold text-[color:var(--accent)]">{c.refNumber}</span>
+                  <h3 className="font-bold text-[color:var(--ink)]">{c.title}</h3>
+                  <p className="text-xs text-[color:var(--muted)]">{c.ward} · {c.assignedTeam}</p>
                 </div>
                 <span className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${statusPillClass(c.status)}`}>
-                  {c.status}
+                  {t.statuses[c.status] || c.status}
                 </span>
               </div>
-              <div className="flex flex-wrap gap-2 text-xs bg-[#F7F9F5] p-2.5 rounded-xl">
+              <div className="flex flex-wrap gap-2 text-xs bg-[var(--page)] p-2.5 rounded-xl">
                 <span className={`font-bold px-2 py-0.5 rounded ${priorityPillClass(c.priority)}`}>{c.priority}</span>
-              {live && <button className="text-sm font-bold underline" onClick={()=>setSelectedComplaintId(c.id)}>View details</button>}
-                <span className="text-[#52634D] flex items-center gap-1"><Calendar className="w-3.5 h-3.5" /> SLA: {c.targetDate || 'ASAP'}</span>
+              {live && <button className="text-sm font-bold underline" onClick={()=>setSelectedComplaintId(c.id)}>{tr('View details')}</button>}
+                <span className="text-[color:var(--muted)] flex items-center gap-1"><Calendar className="w-3.5 h-3.5" /> SLA: {c.targetDate || 'ASAP'}</span>
               </div>
               <div className="flex flex-wrap gap-2">
                 {c.status === 'Assigned' && (
-                  <button onClick={() => handleFieldStartWork(c)} className="flex-1 py-2.5 rounded-xl bg-[#FFBF00] text-[#283F24] font-bold text-xs">
-                    Start Field Work
+                  <button onClick={() => handleFieldStartWork(c)} className="flex-1 py-2.5 rounded-xl bg-[#196040] text-white font-bold text-xs">
+                    {tr('Start Field Work')}
                   </button>
                 )}
                 {(live ? c.status === 'In Progress' : c.status !== 'Evidence Submitted') && (
@@ -2782,9 +2090,9 @@ export default function App({live}) {
                       setProofNote('');
                       setProofPhoto('');
                     }}
-                    className="flex-1 py-2.5 rounded-xl bg-[#467235] text-white font-bold text-xs"
+                    className="flex-1 py-2.5 rounded-xl bg-[#196040] text-white font-bold text-xs"
                   >
-                    Upload Resolution Proof
+                    {tr('Upload Resolution Proof')}
                   </button>
                 )}
               </div>
@@ -2799,28 +2107,28 @@ export default function App({live}) {
   // 5. ADMIN PANEL
   // ==========================================================================
   const renderAdminPanel = () => (
-    <div className="min-h-screen bg-[#F7F9F5] flex flex-col lg:flex-row">
-      <aside className="lg:w-64 bg-[#283F24] text-white p-4 shrink-0">
+    <div className="min-h-screen bg-[var(--page)] flex flex-col lg:flex-row">
+      <aside className="lg:w-64 bg-[#103d2b] text-white p-4 shrink-0">
         <div className="hidden lg:flex items-center gap-2.5 pb-4 mb-3 border-b border-white/15">
-          <Building2 className="w-6 h-6 text-[#FFBF00]" />
+          <Building2 className="w-6 h-6 text-[#f1cc91]" />
           <div>
-            <p className="font-extrabold leading-tight">Admin Panel</p>
-            <p className="text-[11px] text-[#FFF78D]">City Governance</p>
+            <p className="font-extrabold leading-tight">{tr('Admin Panel')}</p>
+            <p className="text-[11px] text-[#ffeed0]">{tr('City Governance')}</p>
           </div>
         </div>
         <div className="flex lg:flex-col gap-1.5 overflow-x-auto">
           {[
-            { id: 'overview', label: 'Overview & Analytics', icon: BarChart3 },
+            { id: 'overview', label: tr('Overview & Analytics'), icon: BarChart3 },
             { id: 'users', label: 'Users & Roles', icon: Users },
             { id: 'departments', label: 'Departments & Wards', icon: Building2 },
-            { id: 'audit', label: 'Audit Logs', icon: Activity },
+            { id: 'audit', label: tr('Audit Logs'), icon: Activity },
             { id: 'settings', label: 'System Settings', icon: Settings }
           ].filter(item=>!live || !['settings','users','departments'].includes(item.id)).map((item) => (
             <button
               key={item.id}
-              onClick={() => setAdminTab(item.id)}
+              aria-current={adminTab===item.id?"page":undefined} onClick={() => setAdminTab(item.id)}
               className={`px-3.5 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 whitespace-nowrap transition ${
-                adminTab === item.id ? 'bg-[#FFBF00] text-[#283F24]' : 'text-white/85 hover:bg-[#467235]'
+                adminTab === item.id ? 'bg-[#196040] text-white' : 'text-white/85 hover:bg-[#196040]'
               }`}
             >
               <item.icon className="w-4 h-4" /> {item.label}
@@ -2829,40 +2137,40 @@ export default function App({live}) {
         </div>
       </aside>
 
-      <main className="flex-1 p-4 sm:p-6 space-y-6">
+      <main className="flex-1 min-w-0 p-4 sm:p-6 space-y-6">
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
-          <div className="bg-white p-4 rounded-2xl border border-[#DCE4D7]">
-            <p className="text-xs font-semibold text-[#52634D]">{live ? 'Reporting citizens' : 'Total Users'}</p>
-            <p className="text-2xl font-extrabold text-[#283F24] mt-1">{live ? new Set(state.complaints.map(c=>c.citizenId)).size : state.profiles.length}</p>
+          <div className="bg-white p-4 rounded-2xl border border-[color:var(--line)]">
+            <p className="text-xs font-semibold text-[color:var(--muted)]">{live ? tr('Reporting citizens') : 'Total Users'}</p>
+            <p className="text-2xl font-extrabold text-[color:var(--ink)] mt-1">{live ? new Set(state.complaints.map(c=>c.citizenId)).size : state.profiles.length}</p>
           </div>
-          <div className="bg-white p-4 rounded-2xl border border-[#DCE4D7]">
-            <p className="text-xs font-semibold text-[#52634D]">Active Complaints</p>
-            <p className="text-2xl font-extrabold text-[#467235] mt-1">{stats.total - stats.resolved}</p>
+          <div className="bg-white p-4 rounded-2xl border border-[color:var(--line)]">
+            <p className="text-xs font-semibold text-[color:var(--muted)]">{tr('Active Complaints')}</p>
+            <p className="text-2xl font-extrabold text-[color:var(--accent)] mt-1">{stats.active}</p>
           </div>
-          <div className="bg-white p-4 rounded-2xl border border-[#DCE4D7]">
-            <p className="text-xs font-semibold text-[#52634D]">Resolution Rate</p>
-            <p className="text-2xl font-extrabold text-[#283F24] mt-1">
+          <div className="bg-white p-4 rounded-2xl border border-[color:var(--line)]">
+            <p className="text-xs font-semibold text-[color:var(--muted)]">{tr('Resolution Rate')}</p>
+            <p className="text-2xl font-extrabold text-[color:var(--ink)] mt-1">
               {stats.total ? Math.round((stats.resolved / stats.total) * 100) : 0}%
             </p>
           </div>
-          <div className="bg-[#FFF78D] p-4 rounded-2xl border border-[#FFBF00]">
-            <p className="text-xs font-bold text-[#283F24]">Overdue Rate</p>
-            <p className="text-2xl font-extrabold text-[#283F24] mt-1">
+          <div className="bg-[var(--wash)] p-4 rounded-2xl border border-[#dfad5d]">
+            <p className="text-xs font-bold text-[color:var(--ink)]">{tr('Overdue Rate')}</p>
+            <p className="text-2xl font-extrabold text-[color:var(--ink)] mt-1">
               {stats.total ? Math.round((stats.overdue / stats.total) * 100) : 0}%
             </p>
           </div>
         </div>
 
-        {adminTab === 'overview' && renderAnalyticsCharts()}
+        {adminTab === 'overview' && <StaffReports state={state} t={t} today={today} label={live?.label || t.demoBadge}/>}
 
         {adminTab === 'users' && (
-          <div className="bg-white rounded-2xl border border-[#DCE4D7] p-5 space-y-3">
-            <h3 className="font-bold text-[#283F24]">Users & Role-Based Access Control</h3>
+          <div className="bg-white rounded-2xl border border-[color:var(--line)] p-5 space-y-3">
+            <h3 className="font-bold text-[color:var(--ink)]">Users & Role-Based Access Control</h3>
             {state.profiles.map((u) => (
-              <div key={u.id} className="p-3.5 rounded-xl bg-[#F7F9F5] border border-[#DCE4D7] flex flex-wrap justify-between items-center gap-2">
+              <div key={u.id} className="p-3.5 rounded-xl bg-[var(--page)] border border-[color:var(--line)] flex flex-wrap justify-between items-center gap-2">
                 <div>
-                  <p className="font-bold text-sm text-[#283F24]">{u.name} <span className="text-xs font-normal text-[#52634D]">({u.role})</span></p>
-                  <p className="text-xs text-[#52634D]">{u.ward} · {u.email}</p>
+                  <p className="font-bold text-sm text-[color:var(--ink)]">{u.name} <span className="text-xs font-normal text-[color:var(--muted)]">({u.role})</span></p>
+                  <p className="text-xs text-[color:var(--muted)]">{u.ward} · {u.email}</p>
                 </div>
                 <button
                   onClick={() =>
@@ -2873,7 +2181,7 @@ export default function App({live}) {
                     }))
                   }
                   className={`px-3 py-1 rounded-full text-xs font-bold transition ${
-                    u.verified ? 'bg-[#467235] text-white' : 'bg-[#FFBF00] text-[#283F24]'
+                    u.verified ? 'bg-[#196040] text-white' : 'bg-[#196040] text-white'
                   }`}
                 >
                   {u.verified ? 'Verified' : 'Verify Account'}
@@ -2885,15 +2193,15 @@ export default function App({live}) {
 
         {adminTab === 'departments' && (
           <div className="space-y-5">
-            <div className="bg-white rounded-2xl border border-[#DCE4D7] p-5">
-              <h3 className="font-bold text-[#283F24] mb-3">Add New Ward</h3>
+            <div className="bg-white rounded-2xl border border-[color:var(--line)] p-5">
+              <h3 className="font-bold text-[color:var(--ink)] mb-3">Add New Ward</h3>
               <div className="flex gap-2 max-w-md">
                 <input
                   type="text"
                   value={newWardName}
                   onChange={(e) => setNewWardName(e.target.value)}
                   placeholder="e.g., Ward 22 - Jubilee Hills"
-                  className="flex-1 px-3 py-2 rounded-xl border border-[#DCE4D7] text-sm"
+                  className="flex-1 px-3 py-2 rounded-xl border border-[color:var(--line)] text-sm"
                 />
                 <button
                   onClick={() => {
@@ -2907,7 +2215,7 @@ export default function App({live}) {
                     setNewWardName('');
                     showToast('New ward added!');
                   }}
-                  className="px-4 py-2 rounded-xl bg-[#467235] text-white text-xs font-bold"
+                  className="px-4 py-2 rounded-xl bg-[#196040] text-white text-xs font-bold"
                 >
                   Add Ward
                 </button>
@@ -2915,13 +2223,13 @@ export default function App({live}) {
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {state.departments.map((d) => (
-                <div key={d.id} className="bg-white p-4 rounded-2xl border border-[#DCE4D7]">
+                <div key={d.id} className="bg-white p-4 rounded-2xl border border-[color:var(--line)]">
                   <div className="flex justify-between">
-                    <h4 className="font-bold text-[#283F24]">{d.name}</h4>
-                    <span className="text-xs font-bold px-2 py-0.5 rounded bg-[#FFF78D] text-[#283F24]">SLA {d.slaDays}d</span>
+                    <h4 className="font-bold text-[color:var(--ink)]">{d.name}</h4>
+                    <span className="text-xs font-bold px-2 py-0.5 rounded bg-[var(--wash)] text-[color:var(--ink)]">SLA {d.slaDays}d</span>
                   </div>
-                  <p className="text-xs text-[#52634D] mt-1">Lead: {d.lead}</p>
-                  <p className="text-xs text-[#52634D]">Teams: {d.teams.join(', ')}</p>
+                  <p className="text-xs text-[color:var(--muted)] mt-1">Lead: {d.lead}</p>
+                  <p className="text-xs text-[color:var(--muted)]">Teams: {d.teams.join(', ')}</p>
                 </div>
               ))}
             </div>
@@ -2929,27 +2237,27 @@ export default function App({live}) {
         )}
 
         {adminTab === 'audit' && (
-          <div className="bg-white rounded-2xl border border-[#DCE4D7] p-5 space-y-3">
+          <div className="bg-white rounded-2xl border border-[color:var(--line)] p-5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="font-bold text-[#283F24]">Immutable Audit Logs</h3>
+              <h3 className="font-bold text-[color:var(--ink)]">{tr('Immutable Audit Logs')}</h3>
               <input
                 type="text"
                 value={auditSearch}
                 onChange={(e) => setAuditSearch(e.target.value)}
-                placeholder="Filter logs..."
-                className="px-3 py-1.5 rounded-xl border border-[#DCE4D7] text-xs"
+                placeholder={tr('Filter logs...')}
+                className="px-3 py-1.5 rounded-xl border border-[color:var(--line)] text-xs"
               />
             </div>
             <div className="space-y-2 max-h-96 overflow-y-auto">
               {state.auditLogs
                 .filter((l) => !auditSearch || `${l.action} ${l.details} ${l.actor}`.toLowerCase().includes(auditSearch.toLowerCase()))
                 .map((log) => (
-                  <div key={log.id} className="p-3 rounded-xl bg-[#F7F9F5] border border-[#DCE4D7] text-xs flex flex-wrap justify-between gap-2">
+                  <div key={log.id} className="p-3 rounded-xl bg-[var(--page)] border border-[color:var(--line)] text-xs flex flex-wrap justify-between gap-2">
                     <div>
-                      <span className="font-mono font-bold text-[#467235]">{log.action}</span>
-                      <span className="ml-2 text-[#1A2617] font-semibold">{log.details}</span>
+                      <span className="font-mono font-bold text-[color:var(--accent)]">{log.action}</span>
+                      <span className="ml-2 text-[color:var(--ink)] font-semibold">{log.details}</span>
                     </div>
-                    <span className="text-[#52634D]">{log.actor} · {timeAgo(log.timestamp)}</span>
+                    <span className="text-[color:var(--muted)]">{log.actor} · {timeAgo(log.timestamp)}</span>
                   </div>
                 ))}
             </div>
@@ -2957,14 +2265,14 @@ export default function App({live}) {
         )}
 
         {adminTab === 'settings' && (
-          <div className="bg-white rounded-2xl border border-[#DCE4D7] p-6 space-y-4">
-            <h3 className="font-bold text-[#283F24]">System Settings & Data Persistence</h3>
-            <p className="text-xs text-[#52634D]">All data is persisted in <code className="bg-[#FFF78D] px-1.5 rounded text-[#283F24]">{STORAGE_KEY}</code> via an abstracted <code>dataAdapter</code> ready for Supabase PostgreSQL.</p>
+          <div className="bg-white rounded-2xl border border-[color:var(--line)] p-6 space-y-4">
+            <h3 className="font-bold text-[color:var(--ink)]">System Settings & Data Persistence</h3>
+            <p className="text-xs text-[color:var(--muted)]">All data is persisted in <code className="bg-[var(--wash)] px-1.5 rounded text-[color:var(--ink)]">{STORAGE_KEY}</code> via an abstracted <code>dataAdapter</code> ready for Supabase PostgreSQL.</p>
             <div className="flex flex-wrap gap-3">
-              <button onClick={handleResetDemo} className="px-5 py-2.5 rounded-xl bg-[#FFBF00] text-[#283F24] font-bold text-xs flex items-center gap-2">
+              <button onClick={handleResetDemo} className="px-5 py-2.5 rounded-xl bg-[#196040] text-white font-bold text-xs flex items-center gap-2">
                 <RefreshCw className="w-4 h-4" /> Reset Demo Data
               </button>
-              <button onClick={handleExportJSON} className="px-5 py-2.5 rounded-xl bg-[#283F24] text-white font-bold text-xs flex items-center gap-2">
+              <button onClick={handleExportJSON} className="px-5 py-2.5 rounded-xl bg-[#103d2b] text-white font-bold text-xs flex items-center gap-2">
                 <Download className="w-4 h-4" /> Export Complaints JSON
               </button>
             </div>
@@ -2978,24 +2286,31 @@ export default function App({live}) {
   // RENDER ROOT + MODALS + DRAWERS
   // ==========================================================================
   return (
-    <div className="font-sans antialiased text-[#1A2617] bg-[#F7F9F5] min-h-screen">
-      {TopUtilityBar()}
-      {saving && <div role="status" className="fixed inset-0 z-[90] grid place-items-center bg-black/40"><span className="bg-white p-5 rounded-xl">Saving complaint…</span></div>}
+    <div className="portal antialiased text-[color:var(--ink)] bg-[var(--page)] min-h-screen" data-visitor={Boolean(visitor)}>
+      {visitor ? <SidePanel t={t} current={citizenTab} navigate={navigateVisitor} login={live?.login} demoRole={activeRole} switchRole={setActiveRole}
+        assist={()=>setShowAssistant(true)} notify={()=>setShowNotifDrawer(true)} unread={unreadCount} resident={activeRole==='citizen'}/> :
+      <Header live={live} t={t} role={activeRole} unread={unreadCount}
+        assist={()=>setShowAssistant(true)} notify={()=>setShowNotifDrawer(true)} navigate={live ? setCitizenTab : setActiveRole}/>}
+      <div id="content" tabIndex={-1}>
+      {saving && <div role="status" className="fixed inset-0 z-[90] grid place-items-center bg-black/40"><span className="bg-white p-5 rounded-xl">{tr('Saving complaint…')}</span></div>}
 
-      {activeRole === 'public' && renderPublicLanding()}
-      {activeRole === 'citizen' && renderCitizenPortal()}
+      {visitor && citizenTab==='profile' ? <PrivacyPage/> : <>
+        {activeRole === 'public' && renderPublicLanding()}
+        {activeRole === 'citizen' && renderCitizenPortal()}
+      </>}
       {activeRole === 'authority' && renderAuthorityDashboard()}
       {activeRole === 'field' && renderFieldWorker()}
       {activeRole === 'admin' && renderAdminPanel()}
 
+      </div>
       {/* COMPLAINT DETAIL & WORKFLOW MODAL */}
       {selectedComplaint && (
-        <div className="fixed inset-0 bg-[#283F24]/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-[#DCE4D7] max-w-2xl w-full max-h-[90vh] overflow-y-auto shadow-2xl">
-            <div className="p-5 border-b border-[#DCE4D7] flex justify-between items-start gap-2 sticky top-0 bg-white z-10">
+        <Overlay name={selectedComplaint.refNumber} close={()=>setSelectedComplaintId(null)} className="fixed inset-0 bg-[#103d2b]/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-[color:var(--line)] max-w-2xl w-full max-h-[90vh] overflow-y-auto shadow-2xl">
+            <div className="p-5 border-b border-[color:var(--line)] flex justify-between items-start gap-2 sticky top-0 bg-white z-10">
               <div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs font-mono font-bold text-[#467235]">{selectedComplaint.refNumber}</span>
+                  <span className="text-xs font-mono font-bold text-[color:var(--accent)]">{selectedComplaint.refNumber}</span>
                   <span className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${statusPillClass(selectedComplaint.status)}`}>
                     {t.statuses[selectedComplaint.status] || selectedComplaint.status}
                   </span>
@@ -3003,60 +2318,62 @@ export default function App({live}) {
                     {selectedComplaint.priority}
                   </span>
                 </div>
-                <h3 className="text-lg font-extrabold text-[#283F24] mt-1">{selectedComplaint.title}</h3>
-                <p className="text-xs text-[#52634D]">{selectedComplaint.ward} · {selectedComplaint.department}</p>
+                <h3 className="text-lg font-extrabold text-[color:var(--ink)] mt-1">{selectedComplaint.title}</h3>
+                <p className="text-xs text-[color:var(--muted)]">{selectedComplaint.ward} · {selectedComplaint.department}</p>
               </div>
-              <button onClick={() => setSelectedComplaintId(null)} className="p-1.5 rounded-lg hover:bg-[#F7F9F5]">
-                <X className="w-5 h-5 text-[#52634D]" />
+              <button aria-label={tr("Close","మూసివేయండి","बंद करें")} onClick={() => setSelectedComplaintId(null)} className="p-1.5 rounded-lg hover:bg-[var(--page)]">
+                <X className="w-5 h-5 text-[color:var(--muted)]" />
               </button>
             </div>
 
             <div className="p-5 space-y-5">
-              <p className="text-sm text-[#1A2617] leading-relaxed">{selectedComplaint.description}</p>
+              <p className="text-sm text-[color:var(--ink)] leading-relaxed whitespace-pre-line">{selectedComplaint.description}</p>
 
+              {activeRole!=='public' && selectedComplaint.address && <p className="whitespace-pre-line break-words text-sm"><strong>{tr('Location address and nearby places','చిరునామా మరియు సమీప ప్రదేశాలు','पता और आसपास के स्थान')}</strong><br/>{selectedComplaint.address}</p>}
+              {activeRole!=='public' && <PrivateLocation key={selectedComplaint.id} point={selectedComplaint}/>}
               {/* Privacy-Scoped Reporter Info */}
-              <div className="p-3 rounded-xl bg-[#F7F9F5] border border-[#DCE4D7] text-xs flex flex-wrap justify-between gap-2">
+              <div className="p-3 rounded-xl bg-[var(--page)] border border-[color:var(--line)] text-xs flex flex-wrap justify-between gap-2">
                 <span><strong>Reporter:</strong> {selectedComplaint.reporterAlias}</span>
                 {!live && (activeRole === 'authority' || activeRole === 'admin') ? (
-                  <span className="text-[#467235] font-bold">
+                  <span className="text-[color:var(--accent)] font-bold">
                     Staff Only Contact: {selectedComplaint.citizenContact} · {selectedComplaint.citizenEmail}
                   </span>
                 ) : (
-                  <span className="text-[#52634D] flex items-center gap-1"><Lock className="w-3 h-3" /> Contact hidden publicly</span>
+                  <span className="text-[color:var(--muted)] flex items-center gap-1"><Lock className="w-3 h-3" /> Contact hidden publicly</span>
                 )}
               </div>
 
               {/* Before / After Comparison */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <p className="text-[11px] font-bold uppercase text-[#52634D] mb-1">Before Photo</p>
-                  <Evidence live={live} key={selectedComplaint.beforePhoto} src={selectedComplaint.beforePhoto} alt="Before" className="w-full h-36 object-cover rounded-xl border border-[#DCE4D7]" />
+                  <p className="text-[11px] font-bold uppercase text-[color:var(--muted)] mb-1">{tr('Before Photo')}</p>
+                  <Evidence live={live} key={selectedComplaint.beforePhoto} src={selectedComplaint.beforePhoto} alt="Before" className="w-full h-36 object-cover rounded-xl border border-[color:var(--line)]" />
                 </div>
                 {selectedComplaint.afterPhoto && (
                   <div>
-                    <p className="text-[11px] font-bold uppercase text-[#467235] mb-1">After-Work Evidence</p>
-                    <Evidence live={live} key={selectedComplaint.afterPhoto} src={selectedComplaint.afterPhoto} alt="After" className="w-full h-36 object-cover rounded-xl border-2 border-[#467235]" />
+                    <p className="text-[11px] font-bold uppercase text-[color:var(--accent)] mb-1">{tr('After-Work Evidence')}</p>
+                    <Evidence live={live} key={selectedComplaint.afterPhoto} src={selectedComplaint.afterPhoto} alt="After" className="w-full h-36 object-cover rounded-xl border-2 border-[#70a189]" />
                   </div>
                 )}
               </div>
 
               {selectedComplaint.workNote && (
-                <div className="p-3 rounded-xl bg-[#E9F2E5] border border-[#467235]/30 text-xs text-[#283F24]">
+                <div className="p-3 rounded-xl bg-[var(--wash)] border border-[#70a189]/30 text-xs text-[color:var(--ink)]">
                   <strong>Field Work Note:</strong> {selectedComplaint.workNote}
                 </div>
               )}
 
               {/* Timeline */}
               <div>
-                <h4 className="text-[11px] font-bold uppercase tracking-wider text-[#52634D] mb-2">Chronological Status Timeline</h4>
-                <div className="border-l-2 border-[#467235]/40 pl-4 ml-1 space-y-2.5">
+                <h4 className="text-[11px] font-bold uppercase tracking-wider text-[color:var(--muted)] mb-2">{tr('Chronological Status Timeline')}</h4>
+                <div className="border-l-2 border-[#70a189]/40 pl-4 ml-1 space-y-2.5">
                   {selectedComplaint.timeline.map((step, i) => (
                     <div key={i} className="relative">
-                      <span className="w-2.5 h-2.5 rounded-full bg-[#467235] absolute -left-[21px] top-1 ring-4 ring-white" />
-                      <p className="text-xs font-bold text-[#283F24]">
-                        {step.status} <span className="font-normal text-[#52634D]">· {step.actor} · {timeAgo(step.time)}</span>
+                      <span className="w-2.5 h-2.5 rounded-full bg-[#196040] absolute -left-[21px] top-1 ring-4 ring-white" />
+                      <p className="text-xs font-bold text-[color:var(--ink)]">
+                        {t.statuses[step.status] || step.status} <span className="font-normal text-[color:var(--muted)]">· {step.actor} · {timeAgo(step.time)}</span>
                       </p>
-                      <p className="text-xs text-[#52634D]">{step.note}</p>
+                      <p className="text-xs text-[color:var(--muted)]">{step.note}</p>
                     </div>
                   ))}
                 </div>
@@ -3064,25 +2381,25 @@ export default function App({live}) {
 
               {/* Officer Actions */}
               {activeRole === 'authority' && ['Pending', 'Reopened', 'Reviewed'].includes(selectedComplaint.status) && (
-                <div className="p-4 rounded-xl bg-[#F7F9F5] border border-[#DCE4D7] space-y-3">
-                  <p className="text-xs font-extrabold text-[#283F24]">Officer Assignment & Triage</p>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
-                    <select value={assignDraft.department} onChange={(e) => setAssignDraft({ ...assignDraft, department: e.target.value })} className="px-2 py-2 rounded-lg border border-[#DCE4D7] bg-white">
+                <div className="p-4 rounded-xl bg-[var(--page)] border border-[color:var(--line)] space-y-3">
+                  <p className="text-xs font-extrabold text-[color:var(--ink)]">{tr('Officer Assignment & Triage')}</p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                    <select aria-label={tr('Department')} value={assignDraft.department} onChange={(e) => setAssignDraft({ ...assignDraft, department: e.target.value })} className="px-2 py-2 rounded-lg border border-[color:var(--line)] bg-white">
                       {state.departments.map((d) => <option key={d.id} value={d.name}>{d.name}</option>)}
                     </select>
-                    <input list="field-teams" value={assignDraft.team} onChange={(e) => setAssignDraft({ ...assignDraft, team: e.target.value })} className="px-2 py-2 rounded-lg border border-[#DCE4D7] bg-white" placeholder="Field Team" />
+                    <input list="field-teams" value={assignDraft.team} onChange={(e) => setAssignDraft({ ...assignDraft, team: e.target.value })} className="px-2 py-2 rounded-lg border border-[color:var(--line)] bg-white" placeholder="Field Team" />
                     <datalist id="field-teams">{state.departments.flatMap(d=>d.teams).map(team=><option key={team} value={team}/>)}</datalist>
-                    <select value={assignDraft.priority} onChange={(e) => setAssignDraft({ ...assignDraft, priority: e.target.value })} className="px-2 py-2 rounded-lg border border-[#DCE4D7] bg-white">
+                    <select aria-label={tr('Priority')} value={assignDraft.priority} onChange={(e) => setAssignDraft({ ...assignDraft, priority: e.target.value })} className="px-2 py-2 rounded-lg border border-[color:var(--line)] bg-white">
                       {['Low', 'Medium', 'High', 'Critical'].map((p) => <option key={p} value={p}>{p}</option>)}
                     </select>
-                    <input type="date" value={assignDraft.targetDate} onChange={(e) => setAssignDraft({ ...assignDraft, targetDate: e.target.value })} className="px-2 py-2 rounded-lg border border-[#DCE4D7] bg-white" />
+                    <input type="date" aria-label="Target date" value={assignDraft.targetDate} onChange={(e) => setAssignDraft({ ...assignDraft, targetDate: e.target.value })} className="px-2 py-2 rounded-lg border border-[color:var(--line)] bg-white" />
                   </div>
                   <div className="flex flex-wrap gap-2">
-                    <button onClick={() => handleOfficerAssign(selectedComplaint)} className="px-4 py-2 rounded-xl bg-[#467235] text-white text-xs font-bold">
-                      Assign Team & SLA
+                    <button onClick={() => handleOfficerAssign(selectedComplaint)} className="px-4 py-2 rounded-xl bg-[#196040] text-white text-xs font-bold">
+                      {tr('Assign Team & SLA')}
                     </button>
-                    <button onClick={() => handleOfficerRejectDuplicate(selectedComplaint)} className="px-4 py-2 rounded-xl bg-[#283F24] text-[#FFF78D] text-xs font-bold">
-                      Reject as Duplicate
+                    <button onClick={() => handleOfficerRejectDuplicate(selectedComplaint)} className="px-4 py-2 rounded-xl bg-[#103d2b] text-[#ffeed0] text-xs font-bold">
+                      {tr('Reject as Duplicate')}
                     </button>
                   </div>
                 </div>
@@ -3090,21 +2407,21 @@ export default function App({live}) {
 
               {/* Officer Proof Review */}
               {activeRole === 'authority' && selectedComplaint.status === 'Evidence Submitted' && (
-                <div className="p-4 rounded-xl bg-[#FFF78D] border border-[#FFBF00] space-y-2">
-                  <p className="text-xs font-extrabold text-[#283F24]">Review Field Worker Resolution Evidence</p>
+                <div className="p-4 rounded-xl bg-[var(--wash)] border border-[#dfad5d] space-y-2">
+                  <p className="text-xs font-extrabold text-[color:var(--ink)]">Review Field Worker Resolution Evidence</p>
                   <input
                     type="text"
                     value={officerDecisionNote}
                     onChange={(e) => setOfficerDecisionNote(e.target.value)}
                     placeholder="Optional reason / feedback note..."
-                    className="w-full px-3 py-2 rounded-lg border border-[#DCE4D7] bg-white text-xs"
+                    className="w-full px-3 py-2 rounded-lg border border-[color:var(--line)] bg-white text-xs"
                   />
                   <div className="flex gap-2">
-                    <button onClick={() => handleOfficerApproveProof(selectedComplaint, true)} className="px-4 py-2 rounded-xl bg-[#467235] text-white text-xs font-bold">
-                      Approve & Notify Citizen
+                    <button onClick={() => handleOfficerApproveProof(selectedComplaint, true)} className="px-4 py-2 rounded-xl bg-[#196040] text-white text-xs font-bold">
+                      {tr('Approve & Notify Citizen')}
                     </button>
-                    <button onClick={() => handleOfficerApproveProof(selectedComplaint, false)} className="px-4 py-2 rounded-xl bg-[#283F24] text-[#FFF78D] text-xs font-bold">
-                      Return for Rework
+                    <button onClick={() => handleOfficerApproveProof(selectedComplaint, false)} className="px-4 py-2 rounded-xl bg-[#103d2b] text-[#ffeed0] text-xs font-bold">
+                      {tr('Return for Rework')}
                     </button>
                   </div>
                 </div>
@@ -3112,41 +2429,35 @@ export default function App({live}) {
 
               {/* Citizen Confirmation */}
               {(!live || activeRole === 'citizen') && selectedComplaint.status === 'Awaiting Confirmation' && (
-                <div className="p-4 rounded-xl bg-[#FFF78D] border border-[#FFBF00] flex flex-wrap items-center justify-between gap-3">
-                  <p className="text-xs font-bold text-[#283F24]">Satisfied with the repair proof?</p>
+                <div className="p-4 rounded-xl bg-[var(--wash)] border border-[#dfad5d] flex flex-wrap items-center justify-between gap-3">
+                  <p className="text-xs font-bold text-[color:var(--ink)]">{tr('Satisfied with the repair proof?')}</p>
                   <div className="flex gap-2">
-                    <button onClick={() => setReopenTargetId(selectedComplaint.id)} className="px-3.5 py-2 rounded-xl bg-white border border-[#283F24] text-[#283F24] text-xs font-bold">
-                      Request Reopening
+                    <button onClick={() => setReopenTargetId(selectedComplaint.id)} className="px-3.5 py-2 rounded-xl bg-white border border-[#103d2b] text-[color:var(--ink)] text-xs font-bold">
+                      {tr('Request Reopening')}
                     </button>
-                    <button onClick={() => handleCitizenConfirm(selectedComplaint)} className="px-4 py-2 rounded-xl bg-[#467235] text-white text-xs font-bold flex items-center gap-1">
-                      <ThumbsUp className="w-3.5 h-3.5" /> Confirm Resolution
+                    <button onClick={() => handleCitizenConfirm(selectedComplaint)} className="px-4 py-2 rounded-xl bg-[#196040] text-white text-xs font-bold flex items-center gap-1">
+                      <ThumbsUp className="w-3.5 h-3.5" /> {tr('Confirm Resolution')}
                     </button>
                   </div>
                 </div>
               )}
             </div>
           </div>
-        </div>
+        </Overlay>
       )}
 
       {/* FIELD WORKER PROOF UPLOAD MODAL */}
       {proofJobId && (
-        <div className="fixed inset-0 bg-[#283F24]/60 z-50 flex items-center justify-center p-4">
+        <Overlay name={tr('Upload Resolution Proof')} close={closeProof} className="fixed inset-0 bg-[#103d2b]/60 z-50 flex items-center justify-center p-4">
           <form onSubmit={handleFieldSubmitProof} className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
-            <h3 className="font-extrabold text-lg text-[#283F24]">Upload Resolution Proof</h3>
-            <p className="text-xs bg-[#FFF78D] text-[#283F24] p-2.5 rounded-xl font-semibold">
+            <h3 className="font-extrabold text-lg text-[color:var(--ink)]">{tr('Upload Resolution Proof')}</h3>
+            <p className="text-xs bg-[var(--wash)] text-[color:var(--ink)] p-2.5 rounded-xl font-semibold">
               An image alone is not automatic proof — officer review & citizen confirmation required.
             </p>
             <input
-              type="file"
+              aria-label={tr('Upload Resolution Proof')} type="file"
               accept={live ? 'image/jpeg,image/png,image/webp' : 'image/*'}
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (!file) return;
-                const reader = new FileReader();
-                reader.onload = (ev) => setProofPhoto(ev.target.result);
-                reader.readAsDataURL(file);
-              }}
+              onChange={e=>selectPhoto(e,setProofPhoto)}
               className="text-xs w-full"
             />
             <textarea
@@ -3154,153 +2465,123 @@ export default function App({live}) {
               required
               maxLength={2000} value={proofNote}
               onChange={(e) => setProofNote(e.target.value)}
-              placeholder="Mandatory work note describing materials used & work completed..."
-              className="w-full px-3 py-2 rounded-xl border border-[#DCE4D7] text-sm"
+              aria-label={tr('Work note','పని వివరాలు','कार्य विवरण')} placeholder={tr('Describe the completed work','చేసిన పనిని వివరించండి','किए गए काम का विवरण दें')}
+              className="w-full px-3 py-2 rounded-xl border border-[color:var(--line)] text-sm"
             />
             <div className="flex justify-end gap-2">
-              <button type="button" onClick={() => setProofJobId(null)} className="px-4 py-2 rounded-xl border text-xs font-bold">Cancel</button>
-              <button type="submit" className="px-5 py-2 rounded-xl bg-[#467235] text-white text-xs font-bold">Submit Proof</button>
+              <button type="button" onClick={() => setProofJobId(null)} className="px-4 py-2 rounded-xl border text-xs font-bold">{tr('Cancel')}</button>
+              <button type="submit" disabled={preparing || saving} className="px-5 py-2 rounded-xl bg-[#196040] text-white text-xs font-bold">{preparing ? tr('Preparing photo…') : tr('Submit Proof')}</button>
             </div>
           </form>
-        </div>
+        </Overlay>
       )}
 
       {/* REOPEN MODAL */}
       {reopenTargetId && (
-        <div className="fixed inset-0 bg-[#283F24]/60 z-50 flex items-center justify-center p-4">
+        <Overlay name={tr('Request Reopening')} close={()=>setReopenTargetId(null)} className="fixed inset-0 bg-[#103d2b]/60 z-50 flex items-center justify-center p-4">
           <form onSubmit={handleCitizenReopen} className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
-            <h3 className="font-extrabold text-lg text-[#283F24]">Request Reopening</h3>
+            <h3 className="font-extrabold text-lg text-[color:var(--ink)]">{tr('Request Reopening')}</h3>
             <textarea
               rows={3}
               required
               value={reopenReason}
               onChange={(e) => setReopenReason(e.target.value)}
-              placeholder="Explain why the issue needs further attention..."
-              className="w-full px-3 py-2 rounded-xl border border-[#DCE4D7] text-sm"
+              aria-label={tr('Request Reopening')} placeholder={tr('Explain why the issue needs further attention...','సమస్యను మళ్లీ ఎందుకు పరిశీలించాలి?','समस्या फिर क्यों खोलनी है?')}
+              className="w-full px-3 py-2 rounded-xl border border-[color:var(--line)] text-sm"
             />
             <div className="flex justify-end gap-2">
-              <button type="button" onClick={() => setReopenTargetId(null)} className="px-4 py-2 rounded-xl border text-xs font-bold">Cancel</button>
-              <button type="submit" className="px-5 py-2 rounded-xl bg-[#283F24] text-[#FFF78D] text-xs font-bold">Reopen Issue</button>
+              <button type="button" onClick={() => setReopenTargetId(null)} className="px-4 py-2 rounded-xl border text-xs font-bold">{tr('Cancel')}</button>
+              <button type="submit" className="px-5 py-2 rounded-xl bg-[#103d2b] text-[#ffeed0] text-xs font-bold">{tr('Reopen Issue')}</button>
             </div>
           </form>
-        </div>
-      )}
-
-      {/* GPS PERMISSION DIALOG */}
-      {showGpsDialog && (
-        <div className="fixed inset-0 bg-[#283F24]/60 z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl space-y-3">
-            <h3 className="font-extrabold text-[#283F24]">Allow CitySeva to access your location?</h3>
-            <p className="text-xs text-[#52634D]">We snap coordinates to an approximate public area and never publish your home address.</p>
-            <div className="flex justify-end gap-2 pt-2">
-              <button onClick={() => setShowGpsDialog(false)} className="px-4 py-2 rounded-xl border text-xs font-bold">Not Now</button>
-              <button
-                onClick={() => {
-                  setShowGpsDialog(false);
-                  if ('geolocation' in navigator) {
-                    navigator.geolocation.getCurrentPosition(
-                      () => {
-                        setReportForm((p) => ({ ...p, lat: 46, lng: 52 }));
-                        showToast('Approximate pin set from GPS!');
-                      },
-                      () => showToast('GPS unavailable; tap the map manually.')
-                    );
-                  }
-                }}
-                className="px-4 py-2 rounded-xl bg-[#467235] text-white text-xs font-bold"
-              >
-                Allow
-              </button>
-            </div>
-          </div>
-        </div>
+        </Overlay>
       )}
 
       {/* NOTIFICATION DRAWER */}
       {showNotifDrawer && (
-        <div className="fixed inset-0 bg-[#283F24]/50 z-50 flex justify-end">
+        <Overlay name={t.notifications} close={()=>setShowNotifDrawer(false)} className="fixed inset-0 bg-[#103d2b]/50 z-50 flex justify-end">
           <div className="bg-white w-full max-w-sm h-full shadow-2xl flex flex-col">
-            <div className="p-4 border-b border-[#DCE4D7] flex items-center justify-between bg-[#F7F9F5]">
-              <h3 className="font-extrabold text-[#283F24] flex items-center gap-2">
-                <Bell className="w-4 h-4 text-[#467235]" /> {t.notifications}
+            <div className="p-4 border-b border-[color:var(--line)] flex items-center justify-between bg-[var(--page)]">
+              <h3 className="font-extrabold text-[color:var(--ink)] flex items-center gap-2">
+                <Bell className="w-4 h-4 text-[color:var(--accent)]" /> {t.notifications}
               </h3>
               <div className="flex items-center gap-2">
                 <button
                   onClick={() =>
                     live ? setReadAt(Date.now()) : setState((prev) => ({ ...prev, notifications: prev.notifications.map((n) => ({ ...n, read: true })) }))
                   }
-                  className="text-[11px] font-bold text-[#467235] hover:underline"
+                  className="text-[11px] font-bold text-[color:var(--accent)] hover:underline"
                 >
-                  Mark all read
+                  {tr('Mark all read')}
                 </button>
-                <button onClick={() => setShowNotifDrawer(false)}><X className="w-5 h-5 text-[#52634D]" /></button>
+                <button aria-label={tr("Close","మూసివేయండి","बंद करें")} onClick={() => setShowNotifDrawer(false)}><X className="w-5 h-5 text-[color:var(--muted)]" /></button>
               </div>
             </div>
             <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
+              {!state.notifications.length && <p>{tr("No notifications","నోటిఫికేషన్లు లేవు","कोई सूचना नहीं")}</p>}
               {state.notifications.map((n) => (
-                <div key={n.id} className={`p-3.5 rounded-xl border text-xs space-y-1.5 ${n.read ? 'bg-white border-[#DCE4D7]' : 'bg-[#FFF78D]/55 border-[#FFBF00]'}`}>
+                <div key={n.id} className={`p-3.5 rounded-xl border text-xs space-y-1.5 ${n.read ? 'bg-white border-[color:var(--line)]' : 'bg-[var(--wash)]/55 border-[#dfad5d]'}`}>
                   <div className="flex justify-between">
-                    <span className="font-mono font-bold text-[#467235]">{n.refNumber}</span>
-                    <span className="text-[#52634D]">{timeAgo(n.timestamp)}</span>
+                    <span className="font-mono font-bold text-[color:var(--accent)]">{n.refNumber}</span>
+                    <span className="text-[color:var(--muted)]">{timeAgo(n.timestamp)}</span>
                   </div>
-                  <p className="font-bold text-[#283F24]">{n.title}</p>
-                  <p className="text-[#52634D]">{n.message}</p>
+                  <p className="font-bold text-[color:var(--ink)]">{t.statuses[n.title] || n.title}</p>
+                  <p className="text-[color:var(--muted)]">{n.message}</p>
                   <button
                     onClick={() => {
                       const found = state.complaints.find((c) => c.refNumber === n.refNumber);
                       if (found) setSelectedComplaintId(found.id);
                       setShowNotifDrawer(false);
                     }}
-                    className="mt-1 px-3 py-1 rounded-lg bg-[#283F24] text-[#FFF78D] font-bold"
+                    className="mt-1 px-3 py-1 rounded-lg bg-[#103d2b] text-[#ffeed0] font-bold"
                   >
-                    {n.type === 'confirm' ? 'Confirm Resolution' : 'View Issue'}
+                    {n.type === 'confirm' ? 'Confirm Resolution' : tr('View Issue')}
                   </button>
                 </div>
               ))}
             </div>
           </div>
-        </div>
+        </Overlay>
       )}
 
       {/* FLOATING ASK CITYSEVA AI ASSISTANT */}
-      <button
+      {!visitor && <button title={tr("CitySeva assistant","సిటీ సేవ సహాయకుడు","सिटीसेवा सहायक")} aria-expanded={showAssistant}
         onClick={() => setShowAssistant((v) => !v)}
-        className="fixed bottom-20 sm:bottom-6 right-5 z-40 px-4 py-3 rounded-2xl bg-[#283F24] text-[#FFF78D] border-2 border-[#FFBF00] shadow-xl font-bold text-xs flex items-center gap-2 hover:scale-105 transition"
-      >
-        <MessageSquare className="w-4 h-4 text-[#FFBF00]" /> Ask CitySeva AI
-      </button>
+        className="chat-trigger" data-resident={activeRole==='citizen'}>
+        <MessageSquare size={23}/><span>{tr('Ask CitySeva','సిటీ సేవను అడగండి','सिटीसेवा से पूछें')}</span>
+      </button>}
 
       {showAssistant && (
-        <div className="fixed bottom-36 sm:bottom-20 right-5 w-80 max-w-[90vw] bg-white rounded-2xl border border-[#DCE4D7] shadow-2xl z-50 overflow-hidden flex flex-col max-h-[420px]">
-          <div className="bg-[#283F24] text-white px-4 py-3 flex items-center justify-between">
+        <div onKeyDown={e=>{if(e.key==="Escape") setShowAssistant(false)}} className="fixed bottom-5 sm:bottom-20 right-5 w-80 max-w-[90vw] bg-white rounded-2xl border border-[color:var(--line)] shadow-2xl z-50 overflow-hidden flex flex-col max-h-[420px]">
+          <div className="bg-[#103d2b] text-white px-4 py-3 flex items-center justify-between">
             <span className="font-bold text-xs flex items-center gap-1.5">
-              <Sparkles className="w-4 h-4 text-[#FFBF00]" /> CitySeva AI Assistant
+              <Sparkles className="w-4 h-4 text-[#f1cc91]" /> CitySeva AI Assistant
             </span>
-            <button onClick={() => setShowAssistant(false)}><X className="w-4 h-4 text-white/80" /></button>
+            <button aria-label={tr("Close","మూసివేయండి","बंद करें")} onClick={() => setShowAssistant(false)}><X className="w-4 h-4 text-white/80" /></button>
           </div>
-          <div className="flex-1 overflow-y-auto p-3 space-y-2 text-xs bg-[#F7F9F5]">
+          <div className="flex-1 overflow-y-auto p-3 space-y-2 text-xs bg-[var(--page)]">
             {assistantMessages.map((m, i) => (
               <div
                 key={i}
                 className={`p-2.5 rounded-xl max-w-[85%] ${
-                  m.role === 'user' ? 'bg-[#467235] text-white ml-auto' : 'bg-[#FFF78D] text-[#283F24]'
+                  m.role === 'user' ? 'bg-[#196040] text-white ml-auto' : 'bg-[var(--wash)] text-[color:var(--ink)]'
                 }`}
               >
                 {m.text}
               </div>
             ))}
-            {assistantBusy && <p className="text-[11px] text-[#52634D]">Thinking...</p>}
+            {assistantBusy && <p className="text-[11px] text-[color:var(--muted)]">Thinking...</p>}
           </div>
-          <form onSubmit={handleSendAssistant} className="p-2 border-t border-[#DCE4D7] flex gap-1.5 bg-white">
+          <form onSubmit={handleSendAssistant} className="p-2 border-t border-[color:var(--line)] flex gap-1.5 bg-white">
             <input
               type="text"
               value={assistantInput}
               onChange={(e) => setAssistantInput(e.target.value)}
               placeholder="Ask about SLAs, wards, stats..."
-              className="flex-1 px-2.5 py-1.5 rounded-lg border border-[#DCE4D7] text-xs outline-none"
+              className="flex-1 px-2.5 py-1.5 rounded-lg border border-[color:var(--line)] text-xs outline-none"
             />
-            <button type="submit" className="px-3 py-1.5 rounded-lg bg-[#FFBF00] text-[#283F24] font-bold text-xs">
-              Send
+            <button type="submit" className="px-3 py-1.5 rounded-lg bg-[#196040] text-white font-bold text-xs">
+              {tr('Send')}
             </button>
           </form>
         </div>
@@ -3308,8 +2589,8 @@ export default function App({live}) {
 
       {/* TOAST */}
       {toast && (
-        <div className="fixed bottom-20 sm:bottom-6 left-5 z-50 bg-[#283F24] text-[#FFF78D] border border-[#FFBF00] px-4 py-2.5 rounded-xl shadow-xl text-xs font-bold flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4 text-[#FFBF00]" /> {toast}
+        <div role="status" className="fixed bottom-20 sm:bottom-6 left-5 z-50 bg-[#103d2b] text-[#ffeed0] border border-[#dfad5d] px-4 py-2.5 rounded-xl shadow-xl text-xs font-bold flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 text-[#f1cc91]" /> {toast}
         </div>
       )}
     </div>

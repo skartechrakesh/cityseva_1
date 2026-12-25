@@ -1,6 +1,6 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, connectAuthEmulator } from 'firebase/auth';
-import { getFirestore, connectFirestoreEmulator } from 'firebase/firestore';
+import { getFirestore, initializeFirestore, connectFirestoreEmulator } from 'firebase/firestore';
 import { getStorage, connectStorageEmulator } from 'firebase/storage';
 
 export const emulator = import.meta.env.VITE_DATA_MODE === 'emulator' || (!import.meta.env.VITE_DATA_MODE && import.meta.env.DEV);
@@ -21,7 +21,9 @@ const firebaseConfig = emulator ? {
 function client(name) {
   const app = initializeApp(firebaseConfig, name);
   const auth = getAuth(app);
-  const db = getFirestore(app);
+  const db = emulator
+    ? initializeFirestore(app,{experimentalForceLongPolling:true})
+    : getFirestore(app);
   const storage = getStorage(app);
   if (emulator) {
     connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });

@@ -1,16 +1,18 @@
+import {locationFields} from '../location';
 import { collection, doc, onSnapshot, query, where, serverTimestamp, writeBatch } from 'firebase/firestore';
 import { ref, uploadString, getBlob } from 'firebase/storage';
 import { db as staffDb, storage as staffStorage } from '../firebase';
 
 export const reference = () => 'CS-' + crypto.randomUUID().replaceAll('-', '').slice(0,20).toUpperCase();
 
-export function subscribeToComplaints(session, onData, onError) {
+export function subscribeToComplaints(session, onData, onError, onConnection) {
   const {role, team, uid, db = staffDb} = session;
   const tickets = collection(db, role === 'public' ? 'tracker' : 'tickets');
   let source = tickets;
   if (role === 'citizen') source = query(tickets, where('citizenId','==',uid));
   if (role === 'field') source = query(tickets, where('assignedTeam','==',team));
   return onSnapshot(source, {includeMetadataChanges:true}, snapshot => {
+    onConnection?.(!snapshot.metadata.fromCache);
     if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return;
     const rows = snapshot.docs.map(d => {
       const data = d.data();
@@ -41,16 +43,20 @@ async function upload(storage, id, kind, uid, data) {
 // Rules require the existing timeline to be preserved, rejecting stale edits.
 export async function saveComplaint(item, previous, session) {
   const {id, category, ward, status, timeline, department, assignedTeam,
-    priority, targetDate, title, description, lat, lng, workNote} = item;
+    priority, targetDate, title, description, workNote} = item;
   const {db = staffDb, storage = staffStorage} = session;
   const batch = writeBatch(db);
   const target = doc(db,'tickets',id);
+  let created;
   const changes = {status, timeline, updatedAt:serverTimestamp()};
   if (!previous) {
+    const location = locationFields(item);
     const beforePhoto = await upload(storage,id,'before',session.uid,item.beforePhoto);
-    batch.set(target, {...changes, title, description, category, ward, lat, lng,
+    created = {...changes, title, description, category, ward, ...location,
+      ...(item.address ? {address:item.address} : {}),
       department, assignedTeam:'', targetDate:'', priority:'Medium', citizenId:session.uid,
-      beforePhoto, afterPhoto:'', workNote:'', createdAt:serverTimestamp()});
+      beforePhoto, afterPhoto:'', workNote:'', createdAt:serverTimestamp()};
+    batch.set(target,created);
   } else {
     if (status === 'Assigned') Object.assign(changes,{department, assignedTeam, priority, targetDate});
     if (status === 'Evidence Submitted') {
@@ -61,4 +67,9 @@ export async function saveComplaint(item, previous, session) {
   }
   batch.set(doc(db,'tracker',id), {category,ward,status});
   await batch.commit();
+  // Acknowledgement can arrive before the listener delivers server timestamps.
+  if (created) {
+    const now = Date.now();
+    return {...created,id,refNumber:id,reporterAlias:'Citizen',createdAt:now,updatedAt:now};
+  }
 }
